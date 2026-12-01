@@ -1,11 +1,11 @@
 name: CI
 
+# Every push, on any branch (the spec: "unit tests on every push"), and every PR.
 on:
   pull_request:
   push:
-    branches: [main]
 
-# A new push to the same PR cancels the previous run.
+# A new push to the same branch or PR cancels the previous run.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

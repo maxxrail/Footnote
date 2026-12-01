@@ -6,6 +6,9 @@ name: Evals
 # Needs the ANTHROPIC_API_KEY secret (Settings > Secrets and variables > Actions).
 # It runs on the committed seed corpus (AAPL, MSFT, NVDA, JPM); items about other
 # companies are skipped and listed in the summary.
+# It reports scores but doesn't gate on them: a live run is stochastic, and the committed
+# thresholds are the exact values of the replayed smoke run (ADR 0007). It fails only if
+# the run itself fails (no key, no credit, errors).
 on:
   workflow_dispatch:
     inputs:
@@ -25,7 +28,6 @@ concurrency:
 
 permissions:
   contents: read
-  pull-requests: write # to post the score table
 
 jobs:
   has-runner:
@@ -100,7 +102,7 @@ jobs:
           DATASET: ${{ inputs.dataset || 'all' }}
           BUDGET: ${{ inputs.budget || '3.00' }}
         run: |
-          args=(--dataset "$DATASET" --gate --markdown eval-summary.md
+          args=(--dataset "$DATASET" --markdown eval-summary.md
                 --out eval-results.json --budget "$BUDGET")
           [ -n "$MODEL" ] && args+=(--model "$MODEL")
           set +e
@@ -111,22 +113,6 @@ jobs:
         if: always()
         run: '[ -f eval-summary.md ] && cat eval-summary.md >> "$GITHUB_STEP_SUMMARY" || true'
 
-      - name: Post the score table on the PR
-        if: always() && github.event_name == 'pull_request' && hashFiles('eval-summary.md') != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          marker="<!-- eval-suite -->"
-          { echo "$marker"; cat eval-summary.md; } > comment.md
-          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
-                 --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | tail -1)
-          if [ -n "$id" ]; then
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@comment.md >/dev/null
-          else
-            gh pr comment "$PR" --body-file comment.md
-          fi
-
       - name: Keep the results file
         if: always() && hashFiles('eval-results.json') != ''
         uses: actions/upload-artifact@v7
@@ -134,5 +120,5 @@ jobs:
           name: eval-results
           path: eval-results.json
 
-      - name: Fail if the suite is below its thresholds
+      - name: Fail if the run failed
         run: exit "${{ steps.suite.outputs.exit }}"
