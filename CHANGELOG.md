@@ -29,10 +29,28 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `evals/baseline/thresholds.json` (ADR 0007). `evals.yml` runs the full eval manually.
 - Human-label sheet and judge agreement (`python -m analyst.evals.human_labels`).
 - `scripts/ablation_table.py` and `evals/baseline/ablation_ids.txt` (the 60-item ablation subset).
-- Baseline: `evals/baseline/summary.md`, 92.4% overall on the full corpus. README "Part 5" section
-  with results, ablations and three failures.
+- Baseline: `evals/baseline/summary.md`, 87.9% overall on the full corpus (strict pass rule).
+  README "Part 5" section with results, ablations and three failures.
+- `--regrade <run dir>`: re-applies the current graders to a saved run with no model calls.
+  Results now store citation objects for this.
+- Replay fingerprint: recordings store `agent_sha256` (system prompt + tool definitions), and
+  replay raises `ReplayMismatch` on any change.
+- `analyst/evals/seed_corpus/prices.csv`: the seed corpus pins its own prices.
+
+### Changed
+- An item passes only if its citations are valid too: numeric, qualitative, and refusals that
+  state a figure (part-reviewer finding). The baseline went from 92.4% to 87.9%, and qualitative
+  pass from 41.4% to 6.9%.
+- `evals.yml` reports but doesn't gate (live runs are stochastic). Its dead PR-comment step and
+  `pull-requests: write` permission are removed.
+- `ci.yml` runs on every push, not only on main.
 
 ### Fixed
+- Graders:
+  - list numbering ("1.") was checked as a number;
+  - a span headed "(In millions)" didn't support "$51,574 million";
+  - "$6" matched 6.42 through rounding (money now needs 2+ significant digits);
+  - "net loss of $2.0B" matched a positive expected value.
 - Qualitative gold `qual-15-ORCL`: "total revenues grew 8% to $44.5B" was the cloud-and-license
   subtotal. Dataset bumped from `2026-11-24.1`.
 - The judge retries once on malformed structured output, and charges the lost attempt to the

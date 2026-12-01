@@ -12,13 +12,14 @@ import json
 import sys
 from pathlib import Path
 
-from analyst.evals.run import Config, ItemResult, summarize
+from analyst.evals.run import QUAL_PASS, Config, ItemResult, summarize
 
 IDS = Path("evals/baseline/ablation_ids.txt")
 COLS = [
     ("accuracy", "Overall"),
     ("numeric_accuracy", "Numeric"),
     ("qualitative_pass", "Qualitative pass"),
+    ("judge_pass", "Judge-only pass"),
     ("section_hit", "Expected section cited"),
     ("refusal_accuracy", "Refusal recall"),
     ("refusal_precision", "Refusal precision"),
@@ -45,6 +46,14 @@ def main(dirs: list[str]) -> None:
     for d in dirs:
         results, meta = load(Path(d), ids)
         s = summarize(results, Config(datasets=meta["datasets"], ablation=meta["ablation"]))
+        # qualitative pass on the judge alone (correct and grounded >= 4), before the
+        # citation check, so the table still shows what each component does to answers
+        qual = [r for r in results if r.category == "qualitative" and r.status == "graded"]
+        judged = [
+            bool(r.judge and r.judge["correct"] >= QUAL_PASS and r.judge["grounded"] >= QUAL_PASS)
+            for r in qual
+        ]
+        s["judge_pass"] = sum(judged) / len(judged) if judged else None
         row = [meta["ablation"], *[cell(s.get(k)) for k, _ in COLS]]
         row += [f"{s['latency_p50_s']} s", f"${s['cost_per_query_usd']}"]
         row.append(f"{s['graded']}/{len(ids)}")

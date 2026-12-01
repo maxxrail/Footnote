@@ -43,10 +43,23 @@ Option 3.
 ## Consequences
 
 - **Prompt changes:** any change to the agent's prompts or tools changes what the model would
-  say, so the recording goes stale. Replay then fails loudly with `ReplayExhausted`, or the
-  scores drop. Re-record with
-  `--record evals/recordings/smoke.json` on a seed-only database (~$0.30), and update the
-  thresholds in the same commit.
+  say, so the recording goes stale.
+  - The first version relied on `ReplayExhausted` or a score drop to notice, but a prompt-only
+    change replays identically (part-reviewer finding).
+  - The recording now stores `agent_sha256`: a hash of the system prompt and tool definitions
+    sent with each call. Replay raises `ReplayMismatch` when the agent sends anything else.
+  - The existing recording was stamped by replaying it once. All 20 items sent one fingerprint,
+    and nothing under `analyst/agent/prompts` or `tools.py` had changed since it was recorded.
+  - Re-record with `--record evals/recordings/smoke.json` on a seed-only database (~$0.30), and
+    update the thresholds in the same commit.
+- **Judge prompt changes are not fingerprinted.** Judge scores replay as recorded. A change to
+  `judge_prompt()` (as when list numbering started being blanked) doesn't invalidate the
+  recording, and the replayed scores describe the old prompt. Re-record after changing the
+  judge.
+- **Prices:** the seed corpus pins its own `prices.csv` (the 4 seed tickers' closes to
+  2026-11-23), so refreshing `data/prices.csv` doesn't change what the tools return on the seed
+  corpus. The full-corpus EV/Revenue gold in `numeric.jsonl` still depends on the prices at build
+  time: refresh prices, then rebuild the gold.
 - **What the gate catches:** regressions in the graders, tools, retrieval, metrics and post-check
   (the deterministic code). It cannot catch a model regression; that needs the manual live run
   (`evals.yml`).

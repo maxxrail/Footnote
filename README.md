@@ -246,14 +246,20 @@ The eval set is dataset `2026-12-01.1` in `analyst/evals/datasets/`:
 - **15 items that should be refused.**
 
 The graders are in `analyst/evals/graders.py`:
-- **numeric_match:** the headline number must be within 0.5% or match at its written rounding, with
-  the right sign.
+- **numeric_match:** the headline number must be within 0.5%, or match at its written rounding
+  (money needs at least 2 significant digits for that, so "$6" is not an answer for 6.42), with
+  the right sign. "Net loss of $2.0B" fails a positive expected value.
 - **citation_valid:** every citation must resolve and support its sentence. It checks numbers
-  first and falls back to the judge.
+  first and falls back to the judge's list of unsupported sentences.
 - **refusal_correct:** the answer is a refusal if and only if it should be.
 - **LLM judge:** scores correct, complete and grounded from 1 to 5 against the gold key points.
 
+**An item passes only if its citations are valid too.** That covers numeric and qualitative
+answers, and refusals that state a figure. This follows the project's hard rule that an uncited
+claim is a bug.
+
 The runner is `uv run python -m analyst.evals.run --dataset all --concurrency 4`.
+`--regrade <run dir>` re-applies the current graders to a saved run with no model calls.
 
 ### Results
 
@@ -262,12 +268,14 @@ The full summary is in [`evals/baseline/summary.md`](evals/baseline/summary.md).
 
 | Metric | Value |
 |---|---|
-| **Overall accuracy** (223 graded, 1 judge error) | **92.4%** |
-| Numeric accuracy (179 items) | 100.0% |
-| Qualitative pass (judge correct ≥ 4 and grounded ≥ 4) | 41.4% |
+| **Overall accuracy** (223 graded, 1 judge error) | **87.9%** |
+| Numeric accuracy: right and cited (179 items) | 100.0% |
+| Refusals: refused when it should, with any figures cited (15 items) | 100.0% |
+| Refusal precision / recall | 100.0% / 100.0% |
+| **Qualitative pass: judge correct and grounded ≥ 4, and citations valid** (29) | **6.9%** (2/29) |
+| Qualitative pass on the judge alone, before the citation check | 41.4% (12/29) |
 | Judge means: correct / complete / grounded (1-5) | 4.59 / 4.72 / 3.48 |
 | Expected section cited (qualitative) | 100.0% |
-| Refusal precision / recall | 100.0% / 100.0% |
 | Citation valid (answers whose citations all resolve and support them) | 87.0% |
 | Citations that resolve | 100.0% |
 | Latency p50 / p95 | 3.63 s / 13.58 s |
@@ -276,10 +284,21 @@ The full summary is in [`evals/baseline/summary.md`](evals/baseline/summary.md).
 How to read these numbers:
 - **Numeric 100% is easy mode.** Each numeric question maps straight onto a tool that reads the
   same XBRL the gold came from, so it tests the pipeline (resolve company, pick the period, call
-  the metric, restate it) rather than reasoning. I spot-checked 10 answers by hand, across 7 of the 8
-  templates, and the grading was right in every case. The grader itself is mutation-checked.
-- **Qualitative is where the work is.** In 16 of the 17 qualitative failures the facts were right
-  (judge correct ≥ 4), and the answer failed only on grounding. See the failures below.
+  the metric, restate it) rather than reasoning. EV/Revenue gold even comes from the same tool
+  path the agent calls. I spot-checked 10 answers by hand, across 7 of the 8 templates, and the
+  grading was right in every case. The grader itself is mutation-checked.
+- **Qualitative is where the work is.** 27 of 29 qualitative answers fail the strict bar. In 26 of
+  those 27 the facts were right (judge correct ≥ 4). They fail because some sentences are uncited,
+  or are cited to a passage that doesn't support them. See the failures below.
+- **The first version of this table said 92.4%.** It passed qualitative answers on the judge's
+  scores alone, even when `citation_valid` failed; the part-reviewer caught it. The same answers
+  were regraded offline under the stricter rule.
+- **The grader is conservative in two places.** Two blind spots were fixed after this run:
+  - list numbering ("1.") was checked as a number;
+  - a "(In millions)" table didn't support "$51,574 million".
+
+  The run predates storing citation objects, so those fixes couldn't be re-applied to it.
+  Citation validity here is a slight underestimate.
 
 ### Ablations
 
@@ -288,34 +307,36 @@ Each component was switched off on a fixed, stratified 60-item subset
 - 4 numeric items per template, 16 qualitative and 12 refusal items;
 - 26 tickers.
 
-The "none" row is the baseline run restricted to the same 60 ids. Regenerate the table with
-`scripts/ablation_table.py`.
+The "none" row is the baseline run restricted to the same 60 ids. All four runs were regraded
+under the strict pass rule. Regenerate the table with `scripts/ablation_table.py`.
 
-| Ablation | Overall | Numeric | Qualitative pass | Expected section cited | Refusal recall | Refusal precision | Citation valid | p50 latency | $/query |
-|---|---|---|---|---|---|---|---|---|---|
-| none (full system) | 85.0% | 100.0% | 43.8% | 100.0% | 100.0% | 100.0% | 68.8% | 3.99 s | $0.0188 |
-| no filing search | 73.3% | 100.0% | 0.0% | 0.0% | 100.0% | 44.4% | 97.0% | 3.59 s | $0.0081 |
-| no number post-check | 83.3% | 100.0% | 37.5% | 100.0% | 100.0% | 100.0% | 54.2% | 3.49 s | $0.0146 |
-| vector-only retrieval | 86.7% | 100.0% | 50.0% | 93.8% | 100.0% | 100.0% | 66.7% | 3.99 s | $0.0193 |
+| Ablation | Overall | Numeric | Qualitative pass | Judge-only pass | Expected section cited | Refusal recall | Refusal precision | Citation valid | p50 latency | $/query |
+|---|---|---|---|---|---|---|---|---|---|---|
+| none (full system) | 75.0% | 100.0% | 6.2% | 43.8% | 100.0% | 100.0% | 100.0% | 68.8% | 3.99 s | $0.0188 |
+| no filing search | 73.3% | 100.0% | 0.0% | 0.0% | 0.0% | 100.0% | 44.4% | 97.0% | 3.59 s | $0.0081 |
+| no number post-check | 63.3% | 81.2% | 0.0% | 37.5% | 100.0% | 100.0% | 100.0% | 54.2% | 3.49 s | $0.0146 |
+| vector-only retrieval | 73.3% | 100.0% | 0.0% | 50.0% | 93.8% | 100.0% | 100.0% | 66.7% | 3.99 s | $0.0193 |
 
 What each component buys:
-- **Filing search** is what makes qualitative questions answerable at all. Without it the agent
+- **The number post-check is what keeps numbers cited.** Without it, numeric accuracy falls from
+  100% to 81.2%. The numbers were still right, but 6 of 32 headlines ended up in a sentence with
+  no marker ("Apple's operating margin for fiscal 2026 was 33.0%." with the `[^1]` one sentence
+  later). Citation validity falls 14.6 points (68.8% → 54.2%).
+- **Filing search is what makes qualitative questions answerable at all.** Without it, the agent
   refuses 15 of 16 qualitative questions instead of guessing. "Refuse rather than guess" holds,
-  but refusal precision falls to 44%. Citation validity goes *up* (97%) only because refused
-  answers have nothing to cite.
-- **The number post-check** buys 14.6 points of citation validity (54.2% → 68.8%) and one
-  qualitative pass. Numeric accuracy doesn't move, because the numeric answers were already right.
-  The post-check matters for the numbers inside prose answers.
-- **Hybrid vs vector-only retrieval: no measurable difference here.** Vector-only scored one more
-  qualitative pass and missed one expected section. With 16 qualitative items, one item is
+  but refusal precision falls to 44%. Citation validity reads 97% only because refused answers
+  are left out of that metric. The 33 answered items are mostly numeric, and for those only the
+  headline number is checked.
+- **Hybrid vs vector-only retrieval: no measurable difference here.** Vector-only got one more
+  judge-only pass and missed one expected section. With 16 qualitative items, one item is
   6.25 points, so the difference is noise. This matches Part 2, where hybrid and vector tied on the
   held-out queries.
 
 ### Three failures, and what I'd do about them
 
-1. **Uncited sentences.** All 17 qualitative failures have the judge flagging factual sentences
-   without a citation marker. Usually it's an opening summary, or a bulleted list under a cited
-   lead-in. In TXN's strategy answer, the four competitive advantages are bullets whose source is
+1. **Uncited sentences.** Every qualitative failure has the judge flagging factual sentences
+   without a citation marker, or cited to a passage that doesn't support them. Usually it's an
+   opening summary, or a bulleted list under a cited lead-in. In TXN's strategy answer, the four competitive advantages are bullets whose source is
    the passage cited one line above. The facts are right, but grounded is capped at 3. The
    post-check only enforces markers on sentences with numbers (Part 3 decision).
    *Fix:* extend the post-check to every factual sentence and bullet, keeping the existing
@@ -345,7 +366,13 @@ What each component buys:
   (`evals/recordings/smoke.json`), so it needs no API key.
 - **Gate:** the build fails if any smoke metric drops below `evals/baseline/thresholds.json`
   (`smoke@seed`: 90% overall, 100% numeric).
+- **What replay protects:**
+  - the recording stores a fingerprint of the agent's system prompt and tool definitions, so a
+    prompt-only change fails replay loudly instead of passing unchanged;
+  - the seed corpus pins its own prices, so refreshing `data/prices.csv` can't break CI.
 - **Full eval:** `.github/workflows/evals.yml` runs it manually, with a key and a `--budget` cap.
+  It reports scores and fails only if the run itself fails. It isn't gated, because a live run is
+  stochastic and the thresholds are exact replay values.
 
 ## Quick start (fills in as parts land)
 ```powershell
