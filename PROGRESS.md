@@ -676,7 +676,18 @@ The replayed values equal the `smoke@seed` thresholds exactly, so the thresholds
 **2. README "Results" section (headline numbers, ablation table, 3 failures and what to do): PASS**
 See README.md → "Part 5: Evals, and results".
 
-**3. CI green on GitHub: see the PR checks** (filled in once the run finishes).
+**3. CI green on GitHub: PASS** (PR #6, run 46765215329; the push run 46765154818 also passed)
+```
+Lint, types, tests                 pass  1m24s
+Dependency audit and secret scan   pass  15s
+Check for Dockerfile               pass  5s   (Docker build skipped: no Dockerfile until Part 6)
+# from the job log:
+341 passed, 8 deselected
+seeded AAPL, MSFT, NVDA, JPM: facts changed=6672 filings changed=179 filing texts stored=8 chunks=1022 embedded=1022
+20 graded, 0 skipped, 0 errors, of 20 items.
+| **Overall accuracy** | **90.0%** |
+gate passed
+```
 
 **Quality checks** (after the review fixes)
 ```
