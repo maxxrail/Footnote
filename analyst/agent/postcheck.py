@@ -128,6 +128,13 @@ _ABBREV = (
 )
 SENTENCE = re.compile(rf"(?<=[.!?;]){_ABBREV}[ \t]+(?!\[\^)|\n+")
 _SENTENCE = SENTENCE
+_LIST_NUMBER = re.compile(r"(?m)^[ \t]*\d+[.)][ \t]")
+
+
+def blank_list_numbers(text: str) -> str:
+    """Blank list numbering ("1. ", "2) ") so it isn't split off and checked as a number.
+    Same length, so offsets don't move."""
+    return _LIST_NUMBER.sub(lambda m: " " * len(m.group(0)), text)
 
 
 @dataclass(frozen=True)
@@ -142,6 +149,7 @@ class Num:
     money: bool = False  # "$" or "dollars"
     shares: bool = False  # "... shares"
     neg_context: bool = False  # its text has a loss/decline/negative word
+    written: Decimal | None = None  # as written, before the scale word ("1.5" in "1.5 billion")
 
 
 @dataclass(frozen=True)
@@ -200,7 +208,7 @@ def extract(text: str) -> list[Num]:
         out.append(
             Num(
                 raw, base * scale, unit * scale / 2, kind, bare, sign, label,
-                money, word == "shares", neg_context,
+                money, word == "shares", neg_context, base,
             )
         )  # fmt: skip
     return out
@@ -376,8 +384,7 @@ def check(
     markers = {int(r) for r in MARKER.findall(text)}
     result.unknown_refs = sorted(markers - known)
     result.no_citations = not refused and not (markers & known)
-    # Blank list numbering first, so "1." isn't split off and checked as a number.
-    body = re.sub(r"(?m)^[ \t]*\d+[.)][ \t]", lambda m: " " * len(m.group(0)), text)
+    body = blank_list_numbers(text)
     for sentence in _SENTENCE.split(body):
         nums = [n for n in extract(sentence) if not n.label]
         if not nums:

@@ -11,11 +11,15 @@ import pytest
 
 from analyst.agent.citations import FactCitation
 from analyst.agent.loop import Answer, Trace
+from analyst.agent.postcheck import extract
 from analyst.agent.tools import ToolBox
 from analyst.evals.datasets import ExpectedSection, Item
 from analyst.evals.graders import (
+    AnthropicJudge,
     JudgeResult,
+    _span_supports,
     citation_valid,
+    has_numbers,
     headline,
     judge_prompt,
     llm_judge,
@@ -23,6 +27,7 @@ from analyst.evals.graders import (
     refusal_correct,
     resolves,
     section_hit,
+    sentences,
 )
 from analyst.metrics.prices import CsvPriceProvider
 from analyst.retrieval import index as index_mod
@@ -92,6 +97,14 @@ def fact(box: ToolBox, metric: str = "revenue", year: int = 2025) -> FactCitatio
         ("EV/Revenue is 3.2x.", "3.2333", "x", True),
         ("EV/Revenue is about 3.", "3.2333", "x", True),  # bare number, rounded to the unit
         ("No figure here.", "1", "USD", False),
+        # money needs 2+ significant digits for the rounding allowance (review finding)
+        ("Diluted EPS was about $6.", "6.42", "USD/shares", False),
+        ("Revenue was $52 billion.", "52400000000", "USD", True),
+        # a loss written for a positive value (review finding)
+        ("It reported a net loss of $2.0 billion.", "2000000000", "USD", False),
+        ("Net income was $2.0 billion despite a loss in Q1.", "2000000000", "USD", True),
+        # list numbering is not the headline
+        ("1. Revenue was $1.50B [^1].", "1500000000", "USD", True),
     ],
 )
 def test_numeric_match(text: str, expected: str, unit: str, ok: bool) -> None:
@@ -190,6 +203,33 @@ def test_no_citations_fails_but_a_bare_refusal_passes(session_factory: SessionFa
     with session_factory() as s:
         assert citation_valid(s, answer("Not in the filings.", [], refused=True), item).passed
         assert not citation_valid(s, answer("Revenue was big.", []), num_item("1", "USD")).passed
+        # a refusal that states a number must cite it (review finding)
+        uncited = answer("No gross profit; net revenues were $58.28B.", [], refused=True)
+        assert not citation_valid(s, uncited, item).passed
+    assert has_numbers("Net revenues were $58.28B.") and not has_numbers("Not in FY2025's 10-K.")
+    assert not has_numbers("Tesla is not one of the 25 companies covered.")
+
+
+def test_list_numbers_are_not_checked_as_numbers(
+    box: ToolBox, session_factory: SessionFactory
+) -> None:
+    item = Item(id="q", category="qualitative", question="q")
+    text = "Two drivers:\n1. **Revenue.** It was $1.50B [^1].\n2. **Mix.** Demand rose [^1]."
+    with session_factory() as s:
+        g = citation_valid(s, answer(text, [fact(box)]), item)
+    assert g.passed, g.detail
+    assert [sent for sent, _ in sentences(text)][1].lstrip().startswith("**Revenue.**")
+
+
+def test_a_span_in_millions_supports_the_scaled_number() -> None:
+    table = (
+        "Net revenue | 2024 | 2023\n(In millions, except percentages)\nTotal | $ 51,574 | $ 35,819"
+    )
+    (n,) = (m for m in extract("Revenue was $51,574 million.") if not m.label)
+    assert _span_supports(table, n)
+    assert not _span_supports(table.replace("In millions", "In thousands"), n)
+    (wrong,) = extract("Revenue was $51,575 million.")
+    assert not _span_supports(table, wrong)
 
 
 # -- refusal -----------------------------------------------------------------------------------
@@ -240,3 +280,55 @@ def test_judge_sees_key_points_sentences_and_cited_text(
     assert "[1] CHIP is a chip company." in prompt and "[2] Revenue was $1.50B [^1]." in prompt
     assert "cites [^1]: XBRL fact us-gaap:Revenues" in prompt and "= 1500000000 USD" in prompt
     assert Decimal(c.value) == 1_500_000_000
+
+
+class _FlakyMessages:
+    """messages.parse: malformed JSON first (raises like the SDK does), then a result."""
+
+    def __init__(self, failures: int) -> None:
+        self.failures, self.calls = failures, 0
+
+    def parse(self, **kw: object) -> object:
+        self.calls += 1
+        if self.calls <= self.failures:
+            JudgeResult.model_validate_json('{"correct":4,"complete":')  # raises ValidationError
+        usage = type(
+            "U",
+            (),
+            {
+                "input_tokens": 1000,
+                "output_tokens": 50,
+                "cache_creation_input_tokens": None,
+                "cache_read_input_tokens": None,
+            },
+        )()
+        result = JudgeResult(
+            correct=5, complete=5, grounded=4, unsupported_sentences=[], rationale="ok"
+        )
+        return type("R", (), {"parsed_output": result, "usage": usage, "stop_reason": "end"})()
+
+
+def _judge(failures: int) -> tuple[AnthropicJudge, _FlakyMessages]:
+    judge = object.__new__(AnthropicJudge)
+    msgs = _FlakyMessages(failures)
+    judge.model = "claude-sonnet-5-5"
+    judge._client = type("C", (), {"messages": msgs})()
+    return judge, msgs
+
+
+def test_judge_retries_once_and_charges_the_lost_attempt() -> None:
+    judge, msgs = _judge(failures=1)
+    result, usage = judge.score("x" * 300)
+    assert msgs.calls == 2 and result.grounded == 4
+    # the lost attempt is charged at an upper bound: prompt chars / 3 in, max_tokens out
+    assert usage.output_tokens == 50 + 4000  # type: ignore[attr-defined]
+    assert usage.input_tokens > 1000  # type: ignore[attr-defined]
+
+
+def test_judge_gives_up_after_two_malformed_answers() -> None:
+    from pydantic import ValidationError
+
+    judge, msgs = _judge(failures=2)
+    with pytest.raises(ValidationError):
+        judge.score("x")
+    assert msgs.calls == 2

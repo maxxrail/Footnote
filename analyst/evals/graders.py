@@ -22,6 +22,7 @@ against the agent's own tool output:
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -32,7 +33,7 @@ from sqlalchemy.orm import Session
 
 from analyst.agent.citations import AnyCitation, ComputedCitation, FactCitation
 from analyst.agent.loop import Answer
-from analyst.agent.postcheck import MARKER, SENTENCE, Num, extract
+from analyst.agent.postcheck import MARKER, SENTENCE, Num, blank_list_numbers, extract
 from analyst.db.models import Fact
 from analyst.evals.datasets import Item
 from analyst.retrieval.citation import Citation, resolve, verify
@@ -60,19 +61,37 @@ def _kind_ok(n: Num, unit: str) -> bool:
     return n.kind == "amount" and not n.shares  # USD, USD/shares
 
 
-def _close(n: Num, expected: Decimal, unit: str) -> bool:
+# "net loss of $2.0 billion", "a loss was $2.0B": the amount right after a loss word
+_LOSS_BEFORE = re.compile(r"\bloss(?:es)?\b[^.;\d]{0,20}$", re.IGNORECASE)
+_DIGITS = re.compile(r"\d[\d,]*(?:\.\d+)?")
+
+
+def _significant_digits(raw: str) -> int:
+    m = _DIGITS.search(raw)
+    return len(m.group(0).replace(",", "").replace(".", "").lstrip("0")) if m else 0
+
+
+def _close(n: Num, expected: Decimal, unit: str, before: str = "") -> bool:
+    """`before`: the answer text just before the number, for "net loss of $X"."""
     exp = expected * 100 if unit == "ratio" else expected
     if n.sign and exp != 0 and (exp > 0) != (n.sign > 0):
         return False
     if not n.sign and exp < 0 and not n.neg_context:
         return False  # a decline written as growth
+    if not n.sign and exp > 0 and _LOSS_BEFORE.search(before):
+        return False  # a loss written for a positive value
+    # Rounding counts for money only when written with 2+ significant digits: "$52 billion"
+    # may stand for 52.4B, but "$6" is not an answer for 6.42 EPS.
+    money = unit in ("USD", "USD/shares")
+    tol = n.tol if not money or _significant_digits(n.raw) >= 2 else Decimal(0)
     diff = abs(n.value - abs(exp))
-    return diff <= max(REL_TOL * abs(exp), n.tol)
+    return diff <= max(REL_TOL * abs(exp), tol)
 
 
 def headline(text: str, unit: str) -> Num | None:
     """The first number in the answer of the expected kind (labels like years skipped)."""
-    return next((n for n in extract(text) if not n.label and _kind_ok(n, unit)), None)
+    nums = extract(blank_list_numbers(text))
+    return next((n for n in nums if not n.label and _kind_ok(n, unit)), None)
 
 
 def numeric_match(answer: Answer, item: Item) -> Grade:
@@ -83,7 +102,8 @@ def numeric_match(answer: Answer, item: Item) -> Grade:
     n = headline(answer.text, item.unit)
     if n is None:
         return Grade(False, "no number of the expected kind")
-    ok = _close(n, expected, item.unit)
+    at = answer.text.find(n.raw)
+    ok = _close(n, expected, item.unit, answer.text[max(0, at - 40) : max(0, at)])
     return Grade(ok, f"headline {n.raw} vs expected {item.expected} {item.unit}", {"got": n.raw})
 
 
@@ -122,10 +142,26 @@ def _citation_values(s: Session, c: AnyCitation) -> list[Decimal]:
     return []
 
 
+_SCALE_WORDS = {Decimal(10**3): "thousands", Decimal(10**6): "millions", Decimal(10**9): "billions"}
+
+
+def _span_supports(text: str, n: Num) -> bool:
+    found = [m for m in extract(text) if m.kind == n.kind]
+    if any(abs(m.value - n.value) <= n.tol for m in found):
+        return True
+    # "$51,574 million" from a table headed "(In millions)" that shows 51,574
+    if n.written is None or n.written == 0 or n.written == n.value:
+        return False
+    word = _SCALE_WORDS.get(n.value / n.written)
+    if word is None or not re.search(rf"\bin {word}\b", text, re.IGNORECASE):
+        return False
+    half = n.tol * n.written / n.value
+    return any(abs(m.value - n.written) <= half for m in found)
+
+
 def _supports_number(s: Session, c: AnyCitation, n: Num) -> bool:
     if isinstance(c, Citation):
-        text = resolve(c, s)
-        return any(abs(m.value - n.value) <= n.tol for m in extract(text) if m.kind == n.kind)
+        return _span_supports(resolve(c, s), n)
     for v in _citation_values(s, c):
         for cand in (v, v * 100):  # a ratio cited for a percentage
             if abs(n.value - abs(cand)) <= max(n.tol, REL_TOL * abs(cand)):
@@ -133,10 +169,22 @@ def _supports_number(s: Session, c: AnyCitation, n: Num) -> bool:
     return False
 
 
+def _figures(text: str, figures_only: bool = False) -> list[Num]:
+    """Numbers that need a source: not labels (years, forms, list numbers...). With
+    `figures_only`, also not bare counts ("25 companies"): only money, %, multiples."""
+    return [m for m in extract(text) if not m.label and not (figures_only and m.bare)]
+
+
+def has_numbers(text: str) -> bool:
+    """A figure a refusal would have to cite ("net revenues were $58.28B"). A bare count
+    ("not one of the 25 companies covered") is not one."""
+    return bool(_figures(blank_list_numbers(text), figures_only=True))
+
+
 def sentences(text: str) -> list[tuple[str, list[int]]]:
     """(sentence, its [^n] markers) for each sentence, table row or list item."""
     out = []
-    for sent in SPLIT.split(text):
+    for sent in SPLIT.split(blank_list_numbers(text)):
         if sent.strip():
             out.append((sent.strip(), [int(m) for m in MARKER.findall(sent)]))
     return out
@@ -148,8 +196,8 @@ def citation_valid(
     """All citations resolve, and they support the answer's numbers (and, through the
     judge's `unsupported` sentence indexes, its claims)."""
     cites = answer.citations
-    if answer.refused and not cites:
-        return Grade(True, "refusal without citations", {"resolved": 0, "total": 0})
+    if answer.refused and not cites and not has_numbers(answer.text):
+        return Grade(True, "refusal without citations or numbers", {"resolved": 0, "total": 0})
     bad = [i for i, c in enumerate(cites, 1) if not resolves(s, c)]
     detail = []
     if bad:
@@ -159,7 +207,7 @@ def citation_valid(
     unsupported_numbers = []
     for sent, refs in sentences(answer.text):
         cited = [cites[r - 1] for r in refs if 0 < r <= len(cites)]
-        for n in (m for m in extract(sent) if not m.label):
+        for n in _figures(sent, figures_only=item.category == "refusal"):
             if not any(_supports_number(s, c, n) for c in cited):
                 unsupported_numbers.append(n.raw)
     if item.category == "numeric" and item.unit:
@@ -261,7 +309,7 @@ class AnthropicJudge:
         key = settings.anthropic_api_key.get_secret_value() if settings.anthropic_api_key else None
         self._client = anthropic.Anthropic(api_key=key) if key else anthropic.Anthropic()
 
-    def score(self, prompt: str) -> tuple[JudgeResult, object]:  # pragma: no cover - live
+    def score(self, prompt: str) -> tuple[JudgeResult, object]:
         """One retry if the structured output doesn't parse (seen once in 224: the JSON
         degenerated into repeated `}</br>` until it broke). The SDK raises before handing
         back usage, so a lost attempt is charged at an upper bound (prompt chars / 3 input
