@@ -5,10 +5,16 @@ scores for each item, in the order they were made. Replay is exact as long as th
 return what they returned when recording (same seed corpus, same embedder). If a run
 asks for more calls than were recorded, `ReplayExhausted` is raised, so a behaviour
 change can't silently pass.
+
+A prompt-only change (system prompt or tool descriptions) would replay identically, so
+the recording also stores `agent_sha256`, a hash of the system prompt and the tool
+definitions sent with each call. Replay raises `ReplayMismatch` if the agent sends
+anything else: re-record after changing a prompt or a tool.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 from pathlib import Path
@@ -24,6 +30,15 @@ from analyst.llm.client import LLMClient
 
 class ReplayExhausted(RuntimeError):
     pass
+
+
+class ReplayMismatch(ReplayExhausted):
+    """The agent's prompt or tools differ from the recording's."""
+
+
+def agent_fingerprint(system: str, tools: list[dict[str, Any]]) -> str:
+    body = json.dumps({"system": system, "tools": tools}, sort_keys=True, default=str)
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
 class Recording:
@@ -62,6 +77,7 @@ class RecordingLLM:
         self, *, system: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
     ) -> Any:
         resp = self.inner.create(system=system, messages=messages, tools=tools)
+        self.recording.meta["agent_sha256"] = agent_fingerprint(system, tools)
         self.recording.append(self.item_id, "llm", resp.model_dump(mode="json"))
         return resp
 
@@ -71,10 +87,16 @@ class ReplayLLM:
         self.queue = [e["data"] for e in recording.items.get(item_id, []) if e["kind"] == kind]
         self.item_id = item_id
         self.model = recording.meta.get("model", "replay")
+        self.fingerprint = recording.meta.get("agent_sha256")
 
     def create(
         self, *, system: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
     ) -> Any:
+        if self.fingerprint != agent_fingerprint(system, tools):
+            raise ReplayMismatch(
+                f"{self.item_id}: the agent's system prompt or tools differ from the recording's"
+                " (or it has no agent_sha256); re-record it"
+            )
         if not self.queue:
             raise ReplayExhausted(f"{self.item_id}: no more recorded model responses")
         data = self.queue.pop(0)

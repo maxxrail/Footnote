@@ -14,8 +14,24 @@ import pytest
 from analyst.config import get_settings
 from analyst.evals.datasets import ExpectedSection, Item
 from analyst.evals.graders import JudgeResult
-from analyst.evals.replay import Recording, ReplayExhausted, ReplayLLM
-from analyst.evals.run import Config, gate, markdown, run_items, summarize
+from analyst.evals.replay import (
+    Recording,
+    ReplayExhausted,
+    ReplayLLM,
+    ReplayMismatch,
+    agent_fingerprint,
+)
+from analyst.evals.run import (
+    SEED_PRICES,
+    Config,
+    gate,
+    markdown,
+    prices_path,
+    regrade,
+    run_items,
+    summarize,
+)
+from analyst.evals.seed import TICKERS as SEED_TICKERS
 from analyst.llm.fake import ScriptedLLM, last_tool_results, tool_call
 from analyst.retrieval import index as index_mod
 from analyst.retrieval.embed import HashEmbedder
@@ -212,8 +228,61 @@ def test_record_then_replay_reproduces_the_run(env: Path, session_factory: Sessi
     assert strip(replayed) == strip(live)
     rec = Recording.load(path)
     assert [e["kind"] for e in rec.items["qual"]] == ["llm", "llm", "judge"]
-    with pytest.raises(ReplayExhausted):
+    assert len(rec.meta["agent_sha256"]) == 64
+    # a different system prompt or tool list doesn't replay (review finding)
+    with pytest.raises(ReplayMismatch):
+        ReplayLLM(rec, "qual").create(system="changed", messages=[], tools=[])
+    rec.meta["agent_sha256"] = agent_fingerprint("", [])
+    with pytest.raises(ReplayExhausted) as exc:
         ReplayLLM(rec, "nope").create(system="", messages=[], tools=[])
+    assert not isinstance(exc.value, ReplayMismatch)
+    rec.meta.pop("agent_sha256")
+    with pytest.raises(ReplayMismatch):  # an unstamped recording doesn't replay either
+        ReplayLLM(rec, "qual").create(system="", messages=[], tools=[])
+
+
+def test_judged_answers_also_need_valid_citations(
+    env: Path, session_factory: SessionFactory
+) -> None:
+    """Review finding: correct and grounded >= 4 used to pass even with unsupported sentences."""
+
+    class Flags(FakeJudge):
+        def score(self, prompt: str) -> tuple[JudgeResult, object]:
+            result, usage = super().score(prompt)
+            return result.model_copy(update={"unsupported_sentences": [1]}), usage
+
+    cfg = Config(datasets=["test"], concurrency=1)
+    (r,) = run_items([ITEMS[2]], cfg, session_factory, llm_factory, lambda _id: Flags())
+    assert r.judge is not None and r.judge["correct"] == 5 and r.judge["grounded"] == 5
+    assert r.citation is not None and not r.citation["passed"]
+    assert r.passed is False
+
+
+def test_regrade_reapplies_the_graders_without_model_calls(
+    env: Path, session_factory: SessionFactory
+) -> None:
+    results, _ = run(env, session_factory)
+    assert all(r.citation_data or not r.citations for r in results)
+    again = regrade(results, session_factory, ITEMS)
+    strip = lambda rs: [(r.id, r.status, r.passed, r.citation) for r in rs]  # noqa: E731
+    assert strip(again) == strip(results)
+    # an older run without citation objects keeps its citation grade, with the new pass rule
+    by = {r.id: r for r in results}
+    old = by["qual"].model_copy(
+        update={"citation_data": [], "citation": {**by["qual"].citation, "passed": False}}
+    )
+    (re,) = regrade([old], session_factory, ITEMS)
+    assert re.citation == old.citation and re.passed is False
+    assert re.section_hit == old.section_hit is True
+
+
+def test_the_seed_corpus_pins_its_own_prices(env: Path) -> None:
+    """Review finding: refreshing data/prices.csv must not change the CI replay's tools."""
+    rows = SEED_PRICES.read_text(encoding="utf-8").splitlines()
+    assert rows[0] == "ticker,date,close"
+    assert {r.split(",")[0] for r in rows[1:]} == set(SEED_TICKERS)
+    assert prices_path("seed") == SEED_PRICES
+    assert prices_path("full") == get_settings().prices_csv != SEED_PRICES
 
 
 def test_gate(tmp_path: Path) -> None:

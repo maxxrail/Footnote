@@ -46,11 +46,12 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
 from sqlalchemy import func, select
 
 from analyst.agent.ask import describe
-from analyst.agent.loop import Answer
+from analyst.agent.citations import AnyCitation
+from analyst.agent.loop import Answer, Trace
 from analyst.agent.loop import run as run_agent
 from analyst.agent.tools import ToolBox, load_universe
 from analyst.config import get_settings
@@ -65,6 +66,7 @@ from analyst.evals.replay import (
     ReplayJudge,
     ReplayLLM,
 )
+from analyst.evals.seed import CORPUS as SEED_CORPUS
 from analyst.evals.seed import TICKERS as SEED_TICKERS
 from analyst.llm.client import LLMClient, cost_usd
 from analyst.metrics.prices import CsvPriceProvider
@@ -73,7 +75,12 @@ from analyst.retrieval.embed import Embedder, HashEmbedder
 Ablation = Literal["none", "no-search", "no-postcheck", "vector-only"]
 RESULTS = Path("evals/results")
 THRESHOLDS = Path("evals/baseline/thresholds.json")
+# The seed corpus pins its own prices, so refreshing data/prices.csv can't change what
+# the tools return on the seed corpus (and break the CI replay).
+SEED_PRICES = SEED_CORPUS / "prices.csv"
+_CITATIONS = TypeAdapter(list[AnyCitation])
 QUAL_PASS = 4  # a qualitative answer passes with correct >= 4 and grounded >= 4
+# ... and every item that answers with numbers also needs `citation_valid` to pass.
 
 
 class ItemResult(BaseModel):
@@ -88,6 +95,7 @@ class ItemResult(BaseModel):
     refused: bool | None = None
     confidence: str | None = None
     citations: list[str] = []
+    citation_data: list[dict[str, Any]] = []  # the citation objects, for --regrade
     flags: dict[str, list[str]] = {}
     passed: bool | None = None
     numeric: dict[str, Any] | None = None
@@ -195,6 +203,7 @@ def grade(
         refused=answer.refused,
         confidence=answer.confidence,
         citations=[describe(c) for c in answer.citations],
+        citation_data=[c.model_dump(mode="json") for c in answer.citations],
         flags={
             k: v
             for k, v in {
@@ -216,20 +225,82 @@ def grade(
             unsupported = result.unsupported_sentences
             r.judge = result.model_dump()
             judge_cost = _usage_cost(judge.model, usage)
-        if item.category != "refusal":
+        # A refusal is citation-checked only if it states numbers ("GS has no gross
+        # profit; net revenues were $58.28B [^1]"): those must be cited too.
+        if item.category != "refusal" or graders.has_numbers(answer.text):
             cg = graders.citation_valid(s, answer, item, unsupported)
             r.citation = {"passed": cg.passed, "detail": cg.detail, **cg.extra}
     if item.category == "numeric":
         ng = graders.numeric_match(answer, item)
         r.numeric = {"passed": ng.passed, "detail": ng.detail, **ng.extra}
-        r.passed = ng.passed
     elif item.category == "qualitative":
         r.section_hit = graders.section_hit(answer, item)
-        j = r.judge
-        r.passed = bool(j and j["correct"] >= QUAL_PASS and j["grounded"] >= QUAL_PASS)
-    else:
-        r.passed = refusal.passed
+    r.passed = _component_pass(r) and (r.citation is None or bool(r.citation["passed"]))
     return r, judge_cost
+
+
+def _component_pass(r: ItemResult) -> bool:
+    """The category's own grade, before the citation check."""
+    if r.category == "numeric":
+        return bool(r.numeric and r.numeric["passed"])
+    if r.category == "qualitative":
+        j = r.judge
+        return bool(j and j["correct"] >= QUAL_PASS and j["grounded"] >= QUAL_PASS)
+    return bool(r.refusal and r.refusal["passed"])
+
+
+class StoredJudge:
+    """The judge's stored scores, for --regrade (no model call)."""
+
+    def __init__(self, stored: dict[str, Any] | None, model: str = "stored") -> None:
+        self.stored, self.model = stored, model
+
+    def score(self, prompt: str) -> tuple[graders.JudgeResult, object]:
+        if self.stored is None:
+            raise LookupError("no stored judge result to regrade with")
+        return graders.JudgeResult.model_validate(self.stored), None
+
+
+def regrade(
+    old: Sequence[ItemResult],
+    session_factory: Callable[..., Any] = session_scope,
+    dataset: Sequence[Item] | None = None,
+) -> list[ItemResult]:
+    """Re-run the deterministic graders on stored answers, keeping the judge's stored
+    scores. Answers whose citation objects weren't stored (runs before --regrade existed)
+    keep their stored citation grade; the pass rule is still re-applied."""
+    items = {it.id: it for it in (dataset if dataset is not None else load(["all", "smoke"]))}
+    out = []
+    for r in old:
+        if r.status != "graded" or r.answer is None:
+            out.append(r)
+            continue
+        item = items[r.id]
+        have_cites = bool(r.citation_data) or not r.citations
+        answer = Answer(
+            question=r.question,
+            text=r.answer,
+            citations=_CITATIONS.validate_python(r.citation_data) if have_cites else [],
+            confidence=r.confidence or "low",
+            refused=bool(r.refused),
+            unverified_numbers=r.flags.get("unverified", []),
+            uncited_numbers=r.flags.get("uncited", []),
+            miscited_numbers=r.flags.get("miscited", []),
+            trace=Trace.model_validate(r.trace or {}),
+        )
+        new, _ = grade(item, answer, StoredJudge(r.judge), session_factory)
+        if not have_cites:  # citation-based grades can't be recomputed: keep the stored ones
+            new.citations, new.citation, new.section_hit = r.citations, r.citation, r.section_hit
+            new.passed = _component_pass(new) and (r.citation is None or bool(r.citation["passed"]))
+        new.latency_s, new.cost_usd = r.latency_s, r.cost_usd
+        new.steps, new.trace = r.steps, r.trace
+        out.append(new)
+    return out
+
+
+def prices_path(corpus: str) -> Path:
+    """The seed corpus uses its pinned prices; the full corpus uses data/prices.csv."""
+    return SEED_PRICES if corpus == "seed" else get_settings().prices_csv
 
 
 def _usage_cost(model: str, usage: object) -> Decimal | None:
@@ -258,7 +329,7 @@ def run_items(
         has_chunks = bool(s.scalar(select(func.count()).select_from(Chunk)))
     cfg.corpus = "seed" if loaded <= set(SEED_TICKERS) else "full"
     embedder = corpus_embedder(session_factory) if has_chunks else HashEmbedder()
-    prices = CsvPriceProvider(settings.prices_csv)
+    prices = CsvPriceProvider(prices_path(cfg.corpus))
     recording = Recording.load(cfg.replay) if cfg.replay else None
     recorder = (
         Recording(
@@ -419,14 +490,16 @@ def markdown(summary: dict[str, Any], results: Sequence[ItemResult], max_failure
         "| Metric | Value |",
         "|---|---|",
         f"| **Overall accuracy** | **{_pct(s['accuracy'])}** |",
-        f"| Numeric accuracy (headline within 0.5% or rounding) | {_pct(s['numeric_accuracy'])} |",
-        f"| Qualitative pass (judge correct and grounded >= {QUAL_PASS}) | "
+        f"| Numeric accuracy (headline within 0.5% or rounding, and cited) | "
+        f"{_pct(s['numeric_accuracy'])} |",
+        f"| Qualitative pass (judge correct and grounded >= {QUAL_PASS}, and citations valid) | "
         f"{_pct(s['qualitative_pass'])} |",
         f"| Qualitative judge means (correct / complete / grounded, 1-5) | "
         f"{s['qualitative_scores']['correct']} / {s['qualitative_scores']['complete']} / "
         f"{s['qualitative_scores']['grounded']} |",
         f"| Expected section cited (qualitative) | {_pct(s['section_hit'])} |",
-        f"| Refusal accuracy (should-refuse items) | {_pct(s['refusal_accuracy'])} |",
+        f"| Refusal accuracy (should-refuse items; any figures stated are cited) | "
+        f"{_pct(s['refusal_accuracy'])} |",
         f"| Refusal precision / recall | {_pct(s['refusal_precision'])} / "
         f"{_pct(s['refusal_recall'])} |",
         f"| Citation valid (answers whose citations resolve and support them) | "
@@ -521,7 +594,14 @@ def main(argv: Sequence[str] | None = None) -> int:  # pragma: no cover - CLI
     )
     ap.add_argument("--markdown", type=Path, help="also write the summary here")
     ap.add_argument("--out", type=Path, help="also write the full run as JSON here")
+    ap.add_argument(
+        "--regrade",
+        type=Path,
+        help="re-grade a saved run directory with the current graders (no model calls)",
+    )
     args = ap.parse_args(argv)
+    if args.regrade:
+        return _regrade_cli(args.regrade, args.gate)
 
     datasets = [d.strip() for d in args.dataset.split(",") if d.strip()]
     cfg = Config(
@@ -555,18 +635,9 @@ def main(argv: Sequence[str] | None = None) -> int:  # pragma: no cover - CLI
     results = run_items(items, cfg, llm_factory=llm_factory, judge_factory=judge_factory)
     summary = summarize(results, cfg)
     summary["wall_s"] = round(time.time() - t0, 1)
-    md = markdown(summary, results)
-
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     run_dir = RESULTS / f"{stamp}-{'-'.join(datasets)}-{cfg.ablation}"
-    run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / "results.jsonl").write_text(
-        "\n".join(r.model_dump_json() for r in results) + "\n", encoding="utf-8"
-    )
-    (run_dir / "summary.md").write_text(md, encoding="utf-8")
-    (run_dir / "summary.json").write_text(
-        json.dumps(summary, indent=1, default=str), encoding="utf-8"
-    )
+    md = _write_run(run_dir, results, summary)
     if args.markdown:
         args.markdown.write_text(md, encoding="utf-8")
     if args.out:
@@ -578,6 +649,43 @@ def main(argv: Sequence[str] | None = None) -> int:  # pragma: no cover - CLI
     safe_print(f"results: {run_dir}")
     if args.gate:
         below = gate(summary, f"{','.join(datasets)}@{cfg.corpus}", args.gate)
+        if below:
+            safe_print("GATE FAILED: " + "; ".join(below))
+            return 1
+        safe_print("gate passed")
+    return 0
+
+
+def _write_run(run_dir: Path, results: Sequence[ItemResult], summary: dict[str, Any]) -> str:
+    md = markdown(summary, results)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "results.jsonl").write_text(
+        "\n".join(r.model_dump_json() for r in results) + "\n", encoding="utf-8"
+    )
+    (run_dir / "summary.md").write_text(md, encoding="utf-8")
+    (run_dir / "summary.json").write_text(
+        json.dumps(summary, indent=1, default=str), encoding="utf-8"
+    )
+    return md
+
+
+def _regrade_cli(src: Path, gate_file: Path | None) -> int:  # pragma: no cover - CLI
+    from analyst.agent.ask import safe_print
+
+    old_summary = json.loads((src / "summary.json").read_text(encoding="utf-8"))
+    lines = (src / "results.jsonl").read_text(encoding="utf-8").splitlines()
+    old = [ItemResult.model_validate_json(x) for x in lines if x.strip()]
+    results = regrade(old)
+    cfg = Config(datasets=old_summary["datasets"], ablation=old_summary["ablation"])
+    cfg.corpus, cfg.model = old_summary.get("corpus", ""), old_summary.get("model")
+    summary = summarize(results, cfg)
+    summary["regraded_from"] = str(src)
+    run_dir = src.parent / f"{src.name}-regraded"
+    md = _write_run(run_dir, results, summary)
+    safe_print(md.split("\nNumeric accuracy by template")[0])
+    safe_print(f"results: {run_dir}")
+    if gate_file:
+        below = gate(summary, f"{','.join(cfg.datasets)}@{cfg.corpus}", gate_file)
         if below:
             safe_print("GATE FAILED: " + "; ".join(below))
             return 1

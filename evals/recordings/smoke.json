@@ -2,7 +2,8 @@
  "meta": {
   "model": "claude-sonnet-5-5",
   "judge_model": "claude-sonnet-5-5",
-  "dataset_version": "2026-11-24.1"
+  "dataset_version": "2026-12-01.1",
+  "agent_sha256": "0fec31ab2585388b5046cbcb84a2630a5188b4c2ff14e643345d80d8ec1ba993"
  },
  "items": {
   "num-ev_to_revenue-NVDA": [
