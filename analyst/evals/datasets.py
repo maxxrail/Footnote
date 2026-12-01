@@ -21,7 +21,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 DATASETS = Path(__file__).parent / "datasets"
-DATASET_VERSION = "2026-11-24.1"
+DATASET_VERSION = "2026-12-01.1"
 Category = Literal["numeric", "qualitative", "refusal"]
 FILES = {"numeric": "numeric.jsonl", "qualitative": "qualitative.jsonl", "refusal": "refusal.jsonl"}
 
