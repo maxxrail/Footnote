@@ -1,0 +1,11 @@
+{
+  "smoke@seed": {
+    "accuracy": 0.9,
+    "numeric_accuracy": 1.0,
+    "qualitative_pass": 0.3333,
+    "section_hit": 1.0,
+    "refusal_accuracy": 1.0,
+    "citation_valid": 0.8667,
+    "citations_resolve": 1.0
+  }
+}
