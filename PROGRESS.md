@@ -1,6 +1,6 @@
 # Progress
 
-**Current part:** 5 (in progress). Next: 6
+**Current part:** 5 (in review). Next: 6
 
 | Part | Name | Status |
 |------|------|--------|
@@ -8,7 +8,7 @@
 | 2 | Filing search with citations (hybrid retrieval) | done (v0.2.0); check 3 waived by Maxx: hybrid 14/15 vs vector 15/15 on gold, tied 20/20 on held-out |
 | 3 | The analyst agent (tools, deterministic math, cited answers) | done (v0.3.0) |
 | 4 | Banker deliverables (comps → Excel, tearsheet, earnings brief) | done (v0.4.0); check 3 recalculated in LibreOffice, not Excel |
-| 5 | Evals (golden set, numeric + citation graders, CI gate) | in progress |
+| 5 | Evals (golden set, numeric + citation graders, CI gate) | in review (v0.5.0); 20 human labels pending (Maxx) |
 | 6 | Ship it (API, web UI, Docker, deploy, observability, demo) | not started |
 
 ## Decisions
@@ -73,6 +73,14 @@
 - P4: Earnings risk diff: a 10-Q Item 1A paragraph (>= 80 chars) is new if no 10-K Item 1A paragraph has a difflib ratio >= 0.85. "No material changes" statements don't count as new. At most 8 new paragraphs go to the agent, and the brief says how many there were.
 - P4: `.gitattributes` marks pdf/xlsx/png binary. ReportLab PDFs are plain ASCII, so `text=auto` treated them as text and line-ending conversion would break their xref offsets.
 - P4: Incident (fixed): the first set of examples was generated while the Part 3 mutation script ran in the background. It edits source files in place, so the JPM summary showed a mutated EV (peer median EV/Revenue 8.7x instead of 4.3x). All examples were deleted and regenerated with nothing else running.
+- P5: ADR 0007: the CI smoke eval replays a live recording on the 4-company seed corpus (hash embedder) and is gated on `evals/baseline/thresholds.json`, keyed `dataset@corpus`. Replay is deterministic, so the `smoke@seed` floors equal the recorded values (90% overall, 100% numeric, 86.67% citation valid).
+- P5: The judge is the agent model (`claude-sonnet-5-5`). A qualitative item passes when judge correct >= 4 and grounded >= 4.
+- P5: The first live attempts (2026-11-24 and 2026-12-01) failed with "credit balance is too low". The runner stopped after the first errors and spent $0.
+- P5: The first smoke recording was made against the full corpus by mistake ($0.29). It can't be replayed on the seed corpus, so it was discarded and re-recorded on a fresh `analyst_seed` DB ($0.28).
+- P5: Gold-set fix: `qual-15-ORCL` said "total revenues grew 8% to about $44.5B", which is the cloud-and-license subtotal. XBRL total is $52,961M, and the agent was right. Dataset bumped `2026-11-24.1` -> `2026-12-01.1` and the full run repeated, so the baseline grades the committed set.
+- P5: One judge call (`qual-28-PNC`) returned degenerate JSON (`}</br>` repeated until it broke). The judge now retries once, and a lost attempt is charged at an upper bound (prompt chars / 3 in + max_tokens out). The baseline was not re-run for it, to stay in budget: 223/224 graded.
+- P5: Ablations run on a fixed 60-item stratified subset (`evals/baseline/ablation_ids.txt`: 4 numeric per template, 16 qualitative, 12 refusal, 26 tickers). The "none" row is the baseline restricted to those ids, so no fourth run was paid for.
+- P5: Total live spend for Part 5 on 2026-12-01: $9.41 (Maxx's cap: $12). Breakdown: smoke $0.29 + $0.28, full $3.19 + $3.12, ablations $0.49 + $0.88 + $1.16.
 
 ## Acceptance results
 <!-- Claude Code: paste the output of each part's acceptance checks here when done. -->
@@ -608,6 +616,86 @@ Also found after the review: in the regenerated MSFT brief, the model put `[^n]`
 full stop ("…25%. [^9]"), and the post-check read them as a new sentence (every number flagged).
 **Fixed.** Markers right after a sentence's full stop belong to it. Test and mutation; the brief was regenerated with no flags.
 
+### Part 5 (2026-12-01)
+
+**1. Full eval run completed live; `summary.md` committed under `evals/baseline/`: PASS**
+```
+$ uv run python -m analyst.evals.run --dataset all --concurrency 4 --budget 4
+# Eval summary: all on the full corpus (dataset 2026-12-01.1, ablation none, model claude-sonnet-5-5)
+223 graded, 0 skipped, 1 errors, of 224 items.
+| **Overall accuracy** | **92.4%** |
+| Numeric accuracy (headline within 0.5% or rounding) | 100.0% |
+| Qualitative pass (judge correct and grounded >= 4) | 41.4% |
+| Qualitative judge means (correct / complete / grounded, 1-5) | 4.59 / 4.72 / 3.48 |
+| Expected section cited (qualitative) | 100.0% |
+| Refusal precision / recall | 100.0% / 100.0% |
+| Citation valid (answers whose citations resolve and support them) | 87.0% |
+| Citations that resolve | 100.0% |
+| Latency p50 / p95 | 3.63 s / 13.58 s |
+| Cost per query / total | $0.0140 / $3.1220 |
+```
+- **The error:** the PNC judge's malformed JSON (see Decisions; now retried).
+- **First full run** (dataset `.1`, before the ORCL gold fix): 91.1% overall, qualitative 33.3%, $3.19.
+- **Numeric hand check:** 10 answers spot-checked by hand across 7 of the 8 templates (not `fy_revenue`), and every grade
+  was right. Examples:
+  - ADBE Q2 $6.62B vs 6,618M;
+  - AAPL growth 2.0% vs 0.0202;
+  - AAPL EV/Revenue 10.7x vs 10.68.
+
+Ablations (60-item subset, `scripts/ablation_table.py`):
+| Ablation | Overall | Numeric | Qualitative pass | Expected section cited | Refusal recall | Refusal precision | Citation valid | p50 latency | $/query | graded |
+|---|---|---|---|---|---|---|---|---|---|---|
+| none | 85.0% | 100.0% | 43.8% | 100.0% | 100.0% | 100.0% | 68.8% | 3.99 s | $0.0188 | 60/60 |
+| no-search | 73.3% | 100.0% | 0.0% | 0.0% | 100.0% | 44.4% | 97.0% | 3.59 s | $0.0081 | 60/60 |
+| no-postcheck | 83.3% | 100.0% | 37.5% | 100.0% | 100.0% | 100.0% | 54.2% | 3.49 s | $0.0146 | 60/60 |
+| vector-only | 86.7% | 100.0% | 50.0% | 93.8% | 100.0% | 100.0% | 66.7% | 3.99 s | $0.0193 | 60/60 |
+
+Smoke eval (seed corpus), recorded live, then replayed offline with an invalid key:
+```
+# Eval summary: smoke on the seed corpus (dataset 2026-12-01.1, ablation none, model claude-sonnet-5-5)
+| **Overall accuracy** | **90.0%** |
+gate passed
+```
+
+**2. README "Results" section (headline numbers, ablation table, 3 failures and what to do): PASS**
+See README.md → "Part 5: Evals, and results".
+
+**3. CI green on GitHub: see the PR checks** (filled in below once the run finishes).
+
+**Quality checks**
+```
+329 passed, 8 deselected in 116.73s
+All checks passed!                      (ruff)
+115 files already formatted             (ruff format)
+Success: no issues found in 89 source files   (mypy)
+No new upgrade operations detected.     (alembic check)
+```
+
+**Mutation checks** (`uv run python scripts/mutation_check_part5.py`, re-run 2026-12-01 with nothing else running): **16/16** caught.
+```
+CAUGHT | numeric tolerance is 0.5% (5%) | 1 failed
+CAUGHT | numeric sign must agree (ignored) | 1 failed, 13 passed
+CAUGHT | the headline is the first number of the expected kind (any first number) | 1 failed, 13 passed
+CAUGHT | a fact citation must match the DB value (any value) | 1 failed
+CAUGHT | the headline must be in its cited source (not checked) | 1 failed
+CAUGHT | the judge's unsupported sentences fail the citation check (ignored) | 1 failed
+CAUGHT | refusal is correct only if it matches the item (always correct) | 1 failed
+CAUGHT | items about companies not loaded are skipped (run anyway) | 1 failed
+CAUGHT | the budget stops new items (no cap) | 1 failed
+CAUGHT | an account-level API error stops the run (keeps calling) | 1 failed
+CAUGHT | the gate fails below a threshold (never) | 1 failed
+CAUGHT | replay raises when the recording runs out (returns nothing) | 1 failed
+CAUGHT | the no-search ablation removes the tool (kept) | 1 failed
+CAUGHT | the no-postcheck ablation skips the number check (still checks) | 1 failed
+CAUGHT | the seed is idempotent (re-stores every filing) | 1 failed
+CAUGHT | abbreviations don't end a sentence (split at 'U.S.') | 1 failed
+```
+
+**Not verified:**
+- **Judge agreement:** the 20 human labels aren't filled in yet, so how well the judge agrees
+  with a person is unmeasured.
+- **Judge retry:** live-only code (`pragma: no cover`), not exercised by a live failure since it
+  was added.
 
 ## Notes for Maxx
 <!-- Anything the user has to do by hand (keys, Docker, accounts). -->
@@ -622,4 +710,6 @@ full stop ("…25%. [^9]"), and the post-check read them as a new sentence (ever
 - **Prices:** `data/prices.csv` has closes to 2026-11-23 (Yahoo Finance). Refresh before a demo with `uv run python scripts/fetch_prices.py`; a stale file just means older prices, and each answer cites the price date.
 - The live check costs about $0.14-0.17 per run of the 7 questions (`uv run pytest -m live tests/test_agent_live.py -s`).
 - **Optional: open one comps workbook in real Excel** (Excel for the web works; Excel desktop isn't installed). LibreOffice already recalculated all three with no errors. A screenshot of the Comps sheet would fill the README placeholder.
+- **Part 5, the 20 human labels (needed for judge agreement):** open `evals/human_labels.csv` in Excel and fill in `correct`, `complete` and `grounded` (1-5) for each of the 20 answers. The judge's scores are hidden so they don't anchor you. Then run `uv run python -m analyst.evals.human_labels agreement` and commit the CSV and `analyst/evals/datasets/human_labels.jsonl`.
+- `analyst_seed` is the seed-only DB used to record the CI smoke replay. Keep it for re-recording after prompt changes (ADR 0007), or drop it: `docker exec footnote-db-1 dropdb -U analyst analyst_seed`.
 - After merging: tag `v0.5.0` on main.

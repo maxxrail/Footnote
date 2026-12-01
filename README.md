@@ -6,7 +6,7 @@ specific SEC filing passage or XBRL fact. It also runs banker workflows end to e
 comps to a formula-driven Excel sheet, one-page tearsheets, and earnings briefs. A real eval
 harness measures how accurate it is.
 
-> Status: Part 4 of 6 in review (v0.4.0: data layer, filing search, the cited analyst agent, and banker deliverables). See [PROGRESS.md](PROGRESS.md).
+> Status: Part 5 of 6 in review (v0.5.0: data layer, filing search, the cited analyst agent, banker deliverables, and evals). See [PROGRESS.md](PROGRESS.md).
 
 ## What's inside (built in 6 parts)
 1. **Data layer**: SEC EDGAR + XBRL ingestion into Postgres, normalized and traceable
@@ -235,6 +235,117 @@ _[Screenshot: the Comps sheet in Excel goes here once it's opened by hand.]_
 - **Risk factors:** a paragraph diff of the 10-Q's Item 1A against the prior 10-K's. If nothing
   is new, the brief cites the 10-Q's own "no material changes" line and makes no model call.
   Otherwise the agent summarizes the new paragraphs.
+
+## Part 5: Evals, and results
+
+The eval set is dataset `2026-12-01.1` in `analyst/evals/datasets/`:
+- **179 numeric items** generated from XBRL by `build_gold.py`. The expected value comes from
+  `analyst.metrics`, never from a model. Templates: FY revenue, net income, diluted EPS, quarterly
+  revenue, revenue growth, 3-year CAGR, operating margin, EV/Revenue.
+- **30 qualitative items**, hand-written, each with the expected filing section and its key points.
+- **15 items that should be refused.**
+
+The graders are in `analyst/evals/graders.py`:
+- **numeric_match:** the headline number must be within 0.5% or match at its written rounding, with
+  the right sign.
+- **citation_valid:** every citation must resolve and support its sentence. It checks numbers
+  first and falls back to the judge.
+- **refusal_correct:** the answer is a refusal if and only if it should be.
+- **LLM judge:** scores correct, complete and grounded from 1 to 5 against the gold key points.
+
+The runner is `uv run python -m analyst.evals.run --dataset all --concurrency 4`.
+
+### Results
+
+Live run on the full 25-company corpus with `claude-sonnet-5-5` (agent and judge), 2026-12-01.
+The full summary is in [`evals/baseline/summary.md`](evals/baseline/summary.md).
+
+| Metric | Value |
+|---|---|
+| **Overall accuracy** (223 graded, 1 judge error) | **92.4%** |
+| Numeric accuracy (179 items) | 100.0% |
+| Qualitative pass (judge correct ≥ 4 and grounded ≥ 4) | 41.4% |
+| Judge means: correct / complete / grounded (1-5) | 4.59 / 4.72 / 3.48 |
+| Expected section cited (qualitative) | 100.0% |
+| Refusal precision / recall | 100.0% / 100.0% |
+| Citation valid (answers whose citations all resolve and support them) | 87.0% |
+| Citations that resolve | 100.0% |
+| Latency p50 / p95 | 3.63 s / 13.58 s |
+| Cost per query / total | $0.014 / $3.12 |
+
+How to read these numbers:
+- **Numeric 100% is easy mode.** Each numeric question maps straight onto a tool that reads the
+  same XBRL the gold came from, so it tests the pipeline (resolve company, pick the period, call
+  the metric, restate it) rather than reasoning. I spot-checked 10 answers by hand, across 7 of the 8
+  templates, and the grading was right in every case. The grader itself is mutation-checked.
+- **Qualitative is where the work is.** In 16 of the 17 qualitative failures the facts were right
+  (judge correct ≥ 4), and the answer failed only on grounding. See the failures below.
+
+### Ablations
+
+Each component was switched off on a fixed, stratified 60-item subset
+(`evals/baseline/ablation_ids.txt`):
+- 4 numeric items per template, 16 qualitative and 12 refusal items;
+- 26 tickers.
+
+The "none" row is the baseline run restricted to the same 60 ids. Regenerate the table with
+`scripts/ablation_table.py`.
+
+| Ablation | Overall | Numeric | Qualitative pass | Expected section cited | Refusal recall | Refusal precision | Citation valid | p50 latency | $/query |
+|---|---|---|---|---|---|---|---|---|---|
+| none (full system) | 85.0% | 100.0% | 43.8% | 100.0% | 100.0% | 100.0% | 68.8% | 3.99 s | $0.0188 |
+| no filing search | 73.3% | 100.0% | 0.0% | 0.0% | 100.0% | 44.4% | 97.0% | 3.59 s | $0.0081 |
+| no number post-check | 83.3% | 100.0% | 37.5% | 100.0% | 100.0% | 100.0% | 54.2% | 3.49 s | $0.0146 |
+| vector-only retrieval | 86.7% | 100.0% | 50.0% | 93.8% | 100.0% | 100.0% | 66.7% | 3.99 s | $0.0193 |
+
+What each component buys:
+- **Filing search** is what makes qualitative questions answerable at all. Without it the agent
+  refuses 15 of 16 qualitative questions instead of guessing. "Refuse rather than guess" holds,
+  but refusal precision falls to 44%. Citation validity goes *up* (97%) only because refused
+  answers have nothing to cite.
+- **The number post-check** buys 14.6 points of citation validity (54.2% → 68.8%) and one
+  qualitative pass. Numeric accuracy doesn't move, because the numeric answers were already right.
+  The post-check matters for the numbers inside prose answers.
+- **Hybrid vs vector-only retrieval: no measurable difference here.** Vector-only scored one more
+  qualitative pass and missed one expected section. With 16 qualitative items, one item is
+  6.25 points, so the difference is noise. This matches Part 2, where hybrid and vector tied on the
+  held-out queries.
+
+### Three failures, and what I'd do about them
+
+1. **Uncited sentences.** All 17 qualitative failures have the judge flagging factual sentences
+   without a citation marker. Usually it's an opening summary, or a bulleted list under a cited
+   lead-in. In TXN's strategy answer, the four competitive advantages are bullets whose source is
+   the passage cited one line above. The facts are right, but grounded is capped at 3. The
+   post-check only enforces markers on sentences with numbers (Part 3 decision).
+   *Fix:* extend the post-check to every factual sentence and bullet, keeping the existing
+   one-turn repair, and let a list inherit its lead-in's citation explicitly. The 20 human labels
+   will show how much of this is the judge being stricter than a person would be.
+2. **False "it isn't in the excerpt" claims.** Intel's R&D/MG&A answer says the MG&A passage
+   "was cut off" and may not mention an offset, but the cited passage states it: "$118 million of
+   higher incentive-based cash compensation". TXN's answer says the strategy's second element
+   isn't shown, but the passage shows it ("discipline in allocating capital"). These are
+   uncited meta-comments that contradict the evidence.
+   *Fix:* forbid retrieval commentary in the system prompt. Before the agent can claim something
+   is absent, it must fetch the neighbouring chunks of the cited section (a `read_section` tool).
+   Add a post-check rule that flags absence claims without a follow-up search.
+3. **The eval itself was wrong once.** The first full run failed Oracle's revenue-by-offering
+   answer because the hand-written gold said "total revenues grew 8% to about $44.5 billion".
+   That is the cloud-and-license subtotal. Total revenue was $52.96B (XBRL), which is what the
+   agent said. The key point was fixed and the dataset bumped to `2026-12-01.1` before the
+   baseline run. Separately, one judge response (PNC) came back as malformed JSON, so the judge
+   now retries once.
+   *Fix:* check every number in a hand-written key point against XBRL when the dataset is built,
+   the same way the numeric gold is generated.
+
+### CI
+
+- **Every push:** ruff, mypy, migrations and pytest.
+- **Smoke eval:** 20 items on the 4-company seed corpus, replaying recorded model responses
+  (`evals/recordings/smoke.json`), so it needs no API key.
+- **Gate:** the build fails if any smoke metric drops below `evals/baseline/thresholds.json`
+  (`smoke@seed`: 90% overall, 100% numeric).
+- **Full eval:** `.github/workflows/evals.yml` runs it manually, with a key and a `--budget` cap.
 
 ## Quick start (fills in as parts land)
 ```powershell
