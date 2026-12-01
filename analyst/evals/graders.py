@@ -262,17 +262,43 @@ class AnthropicJudge:
         self._client = anthropic.Anthropic(api_key=key) if key else anthropic.Anthropic()
 
     def score(self, prompt: str) -> tuple[JudgeResult, object]:  # pragma: no cover - live
-        resp = self._client.messages.parse(
-            model=self.model,
-            max_tokens=4000,
-            system=JUDGE_SYSTEM,
-            messages=[{"role": "user", "content": prompt}],
-            output_format=JudgeResult,
-        )
-        parsed = resp.parsed_output
-        if parsed is None:
-            raise RuntimeError(f"judge returned no parsable output (stop {resp.stop_reason})")
-        return parsed, resp.usage
+        """One retry if the structured output doesn't parse (seen once in 224: the JSON
+        degenerated into repeated `}</br>` until it broke). The SDK raises before handing
+        back usage, so a lost attempt is charged at an upper bound (prompt chars / 3 input
+        tokens + max_tokens output) to keep `--budget` honest."""
+        from types import SimpleNamespace
+
+        from pydantic import ValidationError
+
+        max_tokens = 4000
+        lost_in = lost_out = 0
+        for attempt in (1, 2):
+            try:
+                resp = self._client.messages.parse(
+                    model=self.model,
+                    max_tokens=max_tokens,
+                    system=JUDGE_SYSTEM,
+                    messages=[{"role": "user", "content": prompt}],
+                    output_format=JudgeResult,
+                )
+            except ValidationError:
+                if attempt == 2:
+                    raise
+                lost_in += (len(JUDGE_SYSTEM) + len(prompt)) // 3
+                lost_out += max_tokens
+                continue
+            parsed = resp.parsed_output
+            if parsed is None:
+                raise RuntimeError(f"judge returned no parsable output (stop {resp.stop_reason})")
+            u = resp.usage
+            usage = SimpleNamespace(
+                input_tokens=(u.input_tokens or 0) + lost_in,
+                output_tokens=(u.output_tokens or 0) + lost_out,
+                cache_creation_input_tokens=u.cache_creation_input_tokens or 0,
+                cache_read_input_tokens=u.cache_read_input_tokens or 0,
+            )
+            return parsed, usage
+        raise AssertionError("unreachable")
 
 
 def section_hit(answer: Answer, item: Item) -> bool:
