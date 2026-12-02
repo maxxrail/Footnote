@@ -118,24 +118,71 @@ jobs:
           else echo "present=false" >> "$GITHUB_OUTPUT"; fi
 
   docker:
-    name: Docker build
+    name: Docker build and browser smoke test
     runs-on: ubuntu-latest
-    # Part 6 adds the Dockerfile.
     needs: has-dockerfile
     if: needs.has-dockerfile.outputs.present == 'true'
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: analyst
+          POSTGRES_PASSWORD: analyst
+          POSTGRES_DB: analyst
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U analyst"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DB: postgresql+psycopg://analyst:analyst@localhost:5432/analyst
+      E2E_API_KEY: ci-e2e-key-0123456789
     steps:
       - uses: actions/checkout@v7
 
       - name: Build image
         run: docker build -t analyst-agent:ci .
 
+      - name: Load the seed corpus the replay was recorded on (hash embedder)
+        run: |
+          docker run --rm --network host -e DATABASE_URL="$DB" analyst-agent:ci             sh -c "alembic upgrade head && python -m analyst.evals.seed --embedder hash"
+
       - name: Container answers /health
         run: |
-          docker run -d --name aa -p 8000:8000 analyst-agent:ci
-          for i in $(seq 1 30); do
-            if curl -fsS http://localhost:8000/health; then
-              echo "healthy"; docker rm -f aa; exit 0
-            fi
+          # replay mode: recorded model answers, no key, no cost (ADR 0007)
+          docker run -d --name aa --network host -e DATABASE_URL="$DB"             -e LLM_MODE=replay -e API_KEYS="$E2E_API_KEY"             -e PRICES_PATH=analyst/evals/seed_corpus/prices.csv analyst-agent:ci
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:8000/health; then echo " healthy"; exit 0; fi
             sleep 1
           done
-          echo "service never became healthy"; docker logs aa; docker rm -f aa; exit 1
+          echo "service never became healthy"; docker logs aa; exit 1
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Playwright smoke test (ask, see a cited answer, open the citation)
+        working-directory: web
+        env:
+          E2E_BASE_URL: http://localhost:8000
+          E2E_QUESTION: What does NVIDIA's MD&A say caused its gross margin to decline in fiscal 2026?
+          E2E_EXPECT_PASSAGE: "1"
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          npx playwright test
+
+      - name: Container logs
+        if: always()
+        run: docker logs aa 2>&1 | tail -100 || true
+
+      - name: Keep the Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: web/playwright-report

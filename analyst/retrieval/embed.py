@@ -110,6 +110,7 @@ class OnnxEmbedder:
         self._tokenizer.enable_padding()
         opts = onnxruntime.SessionOptions()
         opts.intra_op_num_threads = 2
+        opts.enable_cpu_mem_arena = False  # the arena keeps its peak; a 512 MB host can't spare it
         self._session = onnxruntime.InferenceSession(
             model, opts, providers=["CPUExecutionProvider"]
         )

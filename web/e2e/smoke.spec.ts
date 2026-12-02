@@ -34,6 +34,7 @@ test('ask a question, see a cited answer, open a citation', async ({ page }) => 
   // a filing passage, if the answer cites one: the exact text, highlighted and verified
   const rows = page.getByTestId('source-row')
   const n = await rows.count()
+  let passages = 0
   for (let i = 0; i < n; i++) {
     const label = (await rows.nth(i).innerText()).trim()
     if (label.includes('XBRL') || label.includes('computed')) continue
@@ -42,6 +43,9 @@ test('ask a question, see a cited answer, open a citation', async ({ page }) => 
     const p = page.getByRole('dialog', { name: new RegExp(`Source ${i + 1}`) })
     await expect(p.getByTestId('cited-passage').locator('mark.cite')).not.toBeEmpty()
     await expect(p.getByText('Exact text verified')).toBeVisible()
+    passages++
     break
   }
+  // E2E_EXPECT_PASSAGE=1 (CI): the question must cite filing text, so the check above ran
+  if (process.env.E2E_EXPECT_PASSAGE) expect(passages).toBe(1)
 })
