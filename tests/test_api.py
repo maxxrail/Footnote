@@ -163,6 +163,8 @@ def test_health_and_config_are_public(env: Env) -> None:
 
 def test_api_key_is_required_and_checked(env: Env) -> None:
     assert env.client.get("/companies").status_code == 401
+    prefix = env.client.get("/companies", headers={"X-API-Key": KEY[:8]})
+    assert prefix.status_code == 401
     bad = env.client.get("/companies", headers={"X-API-Key": "nope"})
     assert bad.status_code == 401 and bad.json()["request_id"]
     ok = env.client.get("/companies", headers=HEAD)
@@ -206,6 +208,7 @@ def test_logs_are_json_with_request_id_and_never_the_key(
 def test_match_key_and_rate_limiter() -> None:
     assert match_key("b", ["a", "b"]) == key_id("b")
     assert match_key("c", ["a", "b"]) is None and match_key(None, ["a"]) is None
+    assert match_key("secret", ["secret-key"]) is None  # a prefix of a key is not the key
     now = [0.0]
     rl = RateLimiter(2, 60, clock=lambda: now[0])
     assert rl.hit("k") is None and rl.hit("k") is None
@@ -299,12 +302,8 @@ def test_question_validation(env: Env) -> None:
 
 def test_daily_spend_cap_blocks_model_calls(corpus: SessionFactory, tmp_path: Path) -> None:
     e = make_env(corpus, tmp_path, daily_spend_cap_usd=1.0)
-    with e.sf() as s:
-        s.add(
-            AskRun(request_id="x", question="q", status="answered", cost_usd=Decimal("0.6"), ms=1)
-        )
-        s.add(WorkflowRun(type="tearsheet", inputs={}, status="succeeded", cost_usd=Decimal("0.5")))
-        # yesterday's spend doesn't count
+    q = {"question": "Why did CHIP's margin expand?"}
+    with e.sf() as s:  # yesterday's spend doesn't count toward today's cap
         s.add(
             AskRun(
                 request_id="y",
@@ -315,12 +314,17 @@ def test_daily_spend_cap_blocks_model_calls(corpus: SessionFactory, tmp_path: Pa
                 created_at=dt.datetime.now(dt.UTC) - dt.timedelta(days=1, hours=1),
             )
         )
-    r = e.client.post("/ask", json={"question": "Why did CHIP's margin expand?"}, headers=HEAD)
+    assert events(e.client.post("/ask", json=q, headers=HEAD).text)[-1][0] == "answer"
+    with e.sf() as s:  # today: asks + workflows reach $1
+        s.add(
+            AskRun(request_id="x", question="q", status="answered", cost_usd=Decimal("0.6"), ms=1)
+        )
+        s.add(WorkflowRun(type="tearsheet", inputs={}, status="succeeded", cost_usd=Decimal("0.5")))
+    r = e.client.post("/ask", json=q, headers=HEAD)
     assert r.status_code == 429 and "spend cap ($1.00)" in r.json()["detail"]
     # deterministic workflows still run
-    assert (
-        e.client.post("/workflows/comps", json={"ticker": "CHIP"}, headers=HEAD).status_code == 202
-    )
+    ok = e.client.post("/workflows/comps", json={"ticker": "CHIP"}, headers=HEAD)
+    assert ok.status_code == 202
 
 
 def test_replay_mode_ignores_the_spend_cap(corpus: SessionFactory, tmp_path: Path) -> None:
@@ -418,8 +422,9 @@ def test_comps_workflow_runs_in_the_background_and_serves_its_file(env: Env) -> 
     assert dl.status_code == 200 and dl.content[:2] == b"PK"  # an xlsx is a zip
     assert env.client.get(f["url"]).status_code == 401
     # only files the run recorded can be downloaded
-    other = f"/workflows/{run_id}/files/..%2F..%2Fpyproject.toml"
-    assert env.client.get(other, headers=HEAD).status_code == 404
+    for name in ("other.xlsx", "pyproject.toml", f["name"].upper()):
+        r = env.client.get(f"/workflows/{run_id}/files/{name}", headers=HEAD)
+        assert r.status_code == 404, name
     assert any(w["id"] == run_id for w in env.client.get("/workflows", headers=HEAD).json())
 
 
