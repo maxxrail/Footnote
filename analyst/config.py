@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -39,6 +39,16 @@ class Settings(BaseSettings):
     web_dist: Path = Path("web/dist")  # the built UI, served at /
     eval_summary: Path = Path("evals/baseline/summary.json")
     log_json: bool = True
+
+    @field_validator("database_url")
+    @classmethod
+    def _psycopg3(cls, v: str) -> str:
+        """Hosts (Render, Heroku) hand out `postgres://` / `postgresql://` URLs, which
+        SQLAlchemy reads as psycopg2; this project installs psycopg 3."""
+        for prefix in ("postgres://", "postgresql://"):
+            if v.startswith(prefix):
+                return "postgresql+psycopg://" + v[len(prefix) :]
+        return v
 
     @property
     def api_key_list(self) -> list[str]:

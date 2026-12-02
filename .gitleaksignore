@@ -1,0 +1,3 @@
+# P6: fake keys, not secrets: the API tests' key (tests/test_api.py KEY) and the CI browser test's key for the replay container
+566a3873aa9f776308f1281c5c447b50cfadd90f:.github/workflows/ci.yml:generic-api-key:141
+6e44fac4e5c31cf99fcdbb87de1561beee08f684:tests/test_api.py:generic-api-key:33
