@@ -95,13 +95,31 @@ class Workflow:
     def outputs(self, state: State) -> tuple[list[Path], str]:  # pragma: no cover - abstract
         raise NotImplementedError
 
-    def run(self, inputs: BaseModel | dict[str, Any], ctx: Context) -> Result:
+    def start(
+        self, inputs: BaseModel | dict[str, Any], ctx: Context, status: str = "running"
+    ) -> int:
+        """Validate the inputs and store a new run row; returns its id."""
         args = inputs if isinstance(inputs, BaseModel) else self.Inputs.model_validate(inputs)
         with ctx.session_factory() as s:
-            row = WorkflowRun(type=self.name, inputs=args.model_dump(mode="json"), status="running")
+            row = WorkflowRun(type=self.name, inputs=args.model_dump(mode="json"), status=status)
             s.add(row)
             s.flush()
-            run_id = row.id
+            return row.id
+
+    def run(
+        self, inputs: BaseModel | dict[str, Any], ctx: Context, run_id: int | None = None
+    ) -> Result:
+        """Run every step and store the result. `run_id`: a row made by `start()` (the API
+        makes it first so it can return the id at once); else a new row is stored."""
+        args = inputs if isinstance(inputs, BaseModel) else self.Inputs.model_validate(inputs)
+        if run_id is None:
+            run_id = self.start(args, ctx)
+        else:
+            with ctx.session_factory() as s:
+                existing = s.get(WorkflowRun, run_id)
+                if existing is None:
+                    raise ValueError(f"no workflow run {run_id}")
+                existing.status = "running"
         state: State = {"inputs": args}
         records: list[StepRecord] = []
         error: str | None = None

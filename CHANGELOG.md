@@ -5,6 +5,39 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-02: Part 6, ship it
+
+### Added
+- FastAPI app (`analyst/api/`, `python -m analyst.api`):
+  - `POST /ask` streaming the agent's steps and the cited answer as Server-Sent Events;
+  - background workflows: `POST /workflows/{type}`, `GET /workflows/{id}` and file downloads;
+  - `GET /citations/resolve`, which returns the exact cited text with its context, a hash
+    check and sec.gov links;
+  - `GET /companies`, `/runs`, `/admin/stats`, `/admin/traces`, `/health`, `/config`.
+- Guards: `X-API-Key` auth (`API_KEYS`), per-key request and model-call limits, and a daily
+  model-spend cap (`DAILY_SPEND_CAP_USD`).
+- Observability: a request id on every response and log line, JSON logs, and per-request
+  traces (a root span plus model-call and tool spans) in the new `request_traces` table. Asks
+  are stored in `ask_runs`.
+- Web UI (`web/`, React + Vite + TypeScript + Tailwind):
+  - Ask, with live steps and footnotes that open the highlighted passage, XBRL fact or
+    computation;
+  - Workflows, History, and Admin (usage and spend charts, eval baseline, trace waterfall).
+- `OnnxEmbedder`: BGE on onnxruntime, with no torch (the `serve` extra). Pre-computed seed
+  vectors (`seed_corpus/bge_vectors.npz`).
+- A multi-stage `Dockerfile`. A compose `app` service that migrates on start and seeds an empty
+  DB. The Render Blueprint `render.yaml` and `docs/DEPLOY.md` (steps, env vars, monthly cost).
+- A Playwright smoke test (`web/e2e/smoke.spec.ts`). CI builds the image and runs the test
+  against it in replay mode. npm entry in Dependabot.
+- `LLM_MODE=replay`: answers the recorded smoke-eval questions with no key.
+- ADR 0008. `scripts/mutation_check_part6.py` (24/24). README top section: demo GIF,
+  eval headline, architecture diagram, and "What I'd build next".
+
+### Changed
+- `loop.run(on_event=...)` reports each model call and tool step as it finishes.
+- `Workflow.start()` creates the run row first; `run(run_id=...)` executes it.
+- `postgres://` URLs are rewritten for psycopg 3.
+
 ## [0.5.0] - 2026-12-01: Part 5, evals
 
 ### Added

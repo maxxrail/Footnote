@@ -14,6 +14,7 @@ repos:
       - id: check-yaml
       - id: check-added-large-files
         args: ["--maxkb=1024"] # the eval seed corpus fixture (filings.json.gz) is ~830 KB
+        exclude: ^docs/img/demo\.gif$ # the README's demo GIF (2.4 MB), reviewed
       - id: check-merge-conflict
       # Blocks committing a private key. CI runs gitleaks on every commit.
       - id: detect-private-key

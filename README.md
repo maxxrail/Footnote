@@ -1,12 +1,73 @@
-# analyst-agent
+# Footnote (analyst-agent)
 
 An AI financial analyst for public companies. Ask a question in plain English and get an
 answer where **every number is computed deterministically and every claim is cited** to a
-specific SEC filing passage or XBRL fact. It also runs banker workflows end to end: public
-comps to a formula-driven Excel sheet, one-page tearsheets, and earnings briefs. A real eval
-harness measures how accurate it is.
+specific SEC filing passage or XBRL fact. Click a footnote and you see the exact passage,
+highlighted, with a link to the filing on sec.gov. It also runs banker workflows end to end:
+public comps to a formula-driven Excel sheet, one-page tearsheets, and earnings briefs.
 
-> Status: Part 5 of 6 in review (v0.5.0: data layer, filing search, the cited analyst agent, banker deliverables, and evals). See [PROGRESS.md](PROGRESS.md).
+![Ask a question, watch the agent work, open a cited passage](docs/img/demo.gif)
+
+**Try it:** _the deployed link goes here once it is live (see [docs/DEPLOY.md](docs/DEPLOY.md))._
+The demo needs an access key, because it calls a paid model; ask me for a link with one.
+Or run it locally in one command: `docker compose up` (see [Quick start](#quick-start)).
+
+> Status: all 6 parts built (v0.6.0). See [PROGRESS.md](PROGRESS.md).
+
+## Eval results (live, 224 items, 25 companies)
+
+| Metric | Value |
+|---|---|
+| **Overall accuracy** (an answer passes only if it is right **and** its citations are valid) | **87.9%** |
+| Numeric questions (179, gold from XBRL via tested Python): right and cited | 100.0% |
+| Should-refuse questions (15): refused, no invented figures | 100.0% |
+| Qualitative (29): judge says correct and grounded **and** every citation checks out | 6.9% (41.4% on the judge alone) |
+| Citations that resolve to their exact source text | 100.0% |
+| Latency p50 / p95; cost per question | 3.6 s / 13.6 s; $0.014 |
+
+The qualitative number is low on purpose: the grader fails an answer for a single uncited
+sentence. See [what fails and what I'd do about it](#three-failures-and-what-id-do-about-them),
+and the [ablations](#ablations) for what each component buys.
+
+## How it works
+
+```mermaid
+flowchart LR
+    U[Browser: React UI] -- "POST /ask (SSE)" --> API[FastAPI]
+    API --> L[Agent loop<br/>Claude tool use, max 10 steps]
+    L -- tool calls --> T{Tools}
+    T --> X[get_financials<br/>XBRL facts]
+    T --> M[compute<br/>analyst.metrics, tested Python]
+    T --> S[search_filings<br/>Postgres FTS + pgvector]
+    X & M & S --> R[(Postgres<br/>facts, filing text, chunks)]
+    L -- submit_answer --> P[Number post-check<br/>each number matches its cited source]
+    P -- one repair turn --> L
+    P -- answer + citations --> API
+    API -- runs, traces, cost --> R
+    API -- "GET /citations/resolve" --> R
+    E[SEC EDGAR] -- ingest, cached on disk --> R
+```
+
+- **The model never does arithmetic.** It picks tools; growth, margins and multiples come from
+  `analyst/metrics`, with unit tests. A post-check rejects any number that doesn't match the
+  tool output it cites, and the model gets one turn to fix it.
+- **Every citation is checkable.** A filing citation is an accession number, a character span
+  and the sha256 of the cited text; an XBRL citation names the fact id.
+- **Refuse rather than guess.** Companies outside the 25-company universe, and facts that
+  aren't in the filings, are refused.
+
+## What I'd build next at Rogo
+
+1. **CRM and data-room connectors.** Bring a deal team's own notes, CIMs and models in as cited
+   sources next to the filings, with per-user permissions on what the agent can read.
+2. **An Excel add-in.** Comps already come out as live formulas with a cited inputs sheet; next
+   is building and refreshing them inside the banker's own workbook.
+3. **Earnings-call transcripts.** Ingest transcripts with speaker and timestamp spans, so "what
+   did management say about margins" cites the call as precisely as the 10-K.
+4. **Private-company data.** The same cited-answer contract over private-market sources, with
+   stricter confidence and refusal rules where the data is thinner.
+5. **Citation grading in production.** Run `citation_valid` on live answers and flag
+   unsupported sentences to the user, not only in the eval (failure 1 below).
 
 ## What's inside (built in 6 parts)
 1. **Data layer**: SEC EDGAR + XBRL ingestion into Postgres, normalized and traceable
@@ -14,7 +75,7 @@ harness measures how accurate it is.
 3. **Agent**: tool-using LLM analyst; math only in tested Python; number post-check; honest refusals
 4. **Deliverables**: comps → Excel (live formulas), tearsheet PDF, earnings brief
 5. **Evals**: auto-generated golden set from XBRL ground truth, citation validity, ablations, CI gate
-6. **Product**: FastAPI + React UI with clickable citations, Docker, deployed demo, cost/latency tracing
+6. **Product**: FastAPI + React UI with clickable citations, Docker, a deploy blueprint, cost/latency tracing
 
 ## Building it with Claude Code
 Open this folder in Claude Code and paste the prompt at the bottom of
@@ -374,11 +435,65 @@ What each component buys:
   It reports scores and fails only if the run itself fails. It isn't gated, because a live run is
   stochastic and the thresholds are exact replay values.
 
-## Quick start (fills in as parts land)
+## Part 6: The product (API, web UI, Docker, deploy)
+
+- **API** (`analyst/api/`, FastAPI; `uv run python -m analyst.api`, OpenAPI docs at `/docs`):
+  - `POST /ask` streams Server-Sent Events: each model call and tool step as it happens, then
+    the full answer with its citations;
+  - `POST /workflows/{comps|tearsheet|earnings}` starts a run in the background;
+    `GET /workflows/{id}` gives its status, cost and download links;
+  - `GET /citations/resolve` returns the exact cited text, the text around it, whether its
+    sha256 still matches, and the sec.gov links;
+  - `GET /companies`, `/runs`, `/admin/stats`, `/admin/traces` and `/health`.
+- **Guards:**
+  - an `X-API-Key` header (keys in `API_KEYS`; only a sha256 prefix is ever logged);
+  - per-key limits on requests per minute and on model calls per hour;
+  - a daily $ cap on model spend (`DAILY_SPEND_CAP_USD`), summed from the stored runs.
+- **Observability:**
+  - every request gets an id (`X-Request-ID`) and one JSON log line;
+  - each request is stored as an OpenTelemetry-style trace in Postgres: a root span, plus a
+    span per model call and tool call for `/ask`. A workflow run gets its own trace (same
+    request id) with a span per step;
+  - the Admin page shows queries per day, p50/p95 latency, spend against the cap, the eval
+    baseline, and a waterfall for any trace.
+- **Web UI** (`web/`, React + Vite + TypeScript + Tailwind), four views:
+  - **Ask:** live agent steps, then the answer with clickable footnotes. A side panel shows the
+    highlighted passage, the XBRL fact, or a computation with the facts behind it.
+  - **Workflows:** pick comps, tearsheet or earnings and a company, then download the outputs.
+  - **History:** every question and workflow, with cost and latency.
+  - **Admin:** the usage, latency, spend and trace views above.
+- **Packaging:**
+  - a multi-stage `Dockerfile` (UI build, then the API; about 1.5 GB);
+  - BGE embeddings run on onnxruntime instead of torch, with identical vectors (ADR 0008);
+  - the container uses about 140 MB idle and 310 MB after a question;
+  - on an empty database it migrates and loads the 4-company seed corpus in about 4 seconds,
+    using pre-computed vectors.
+- **Deploy:** a Render Blueprint (`render.yaml`): a $7 web service and a $6 Postgres, about
+  $13/month before model spend. Steps, env vars and costs: [docs/DEPLOY.md](docs/DEPLOY.md).
+- **CI:** the Docker job builds the image, loads the seed corpus and starts it in replay mode
+  (the recorded smoke-eval model responses: no key, no cost). A Playwright test then asks a
+  question, checks the answer has citations, and opens one to see the verified, highlighted
+  passage.
+
+## Quick start
+
+**The app, from a fresh clone** (Docker Desktop running):
 ```powershell
-copy .env.example .env      # add SEC_USER_AGENT and ANTHROPIC_API_KEY
-docker compose up -d
-uv sync --extra dev
+docker compose up --build            # http://localhost:8000 (bound to this machine only)
+```
+It loads AAPL, MSFT, NVDA and JPM from committed fixtures (no SEC calls). Comps, citations,
+history and admin work straight away. To ask questions or run the tearsheet and earnings
+brief, put `ANTHROPIC_API_KEY=...` in `.env` and run `docker compose up -d app` again.
+
+**Development** (all 25 companies; the first ingest takes ~6 min, embedding ~30 min):
+```powershell
+copy .env.example .env               # add SEC_USER_AGENT and ANTHROPIC_API_KEY
+docker compose up -d db
+uv sync --extra dev --extra ml
 uv run alembic upgrade head
 uv run python -m analyst.edgar.ingest --universe data/universe.csv
+uv run python -m analyst.retrieval.index
+cd web; npm ci; npm run build; cd ..
+uv run python -m analyst.api         # API + UI on http://localhost:8000
 ```
+For UI work, `cd web; npm run dev` serves it with hot reload on :5173 and proxies the API.

@@ -1,0 +1,22 @@
+# Only what the image needs goes into the build context.
+.git
+.github
+.venv
+.env
+.env.*
+**/__pycache__
+**/*.pyc
+.mypy_cache
+.pytest_cache
+.ruff_cache
+.coverage
+data/raw
+output
+examples
+evals/results
+web/node_modules
+web/dist
+web/playwright-report
+web/test-results
+docs
+tests

@@ -177,3 +177,44 @@ class WorkflowRun(Base):
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+# -- Part 6: API runs and request traces ----------------------------------------------------
+
+
+class AskRun(Base):
+    """One question asked through the API: the answer, its cost and latency."""
+
+    __tablename__ = "ask_runs"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    request_id: Mapped[str] = mapped_column(String(64), index=True)
+    api_key_id: Mapped[str | None] = mapped_column(String(16))  # sha256 prefix, never the key
+    question: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16))  # answered | refused | error
+    answer: Mapped[dict | None] = mapped_column(JSONB)
+    error: Mapped[str | None] = mapped_column(Text)
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric)
+    ms: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )
+
+
+class RequestTrace(Base):
+    """One API request as an OpenTelemetry-style trace: a root span and child spans
+    (`[{name, start_ms, duration_ms, attributes}]`), keyed by the request id."""
+
+    __tablename__ = "request_traces"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    request_id: Mapped[str] = mapped_column(String(64), index=True)
+    method: Mapped[str] = mapped_column(String(8))
+    route: Mapped[str] = mapped_column(String(128))  # the route template, e.g. /workflows/{id}
+    status_code: Mapped[int] = mapped_column(Integer)
+    ms: Mapped[int] = mapped_column(Integer)
+    api_key_id: Mapped[str | None] = mapped_column(String(16))
+    spans: Mapped[list] = mapped_column(JSONB)
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )

@@ -13,6 +13,9 @@
   confidence, never silently passed.
 - Every model call and tool call is timed and recorded in `Answer.trace`, with tokens and
   dollar cost summed in `trace.usage`.
+- `on_event` (optional) is called with each `LLMCall` and each tool `Step` as soon as it
+  is recorded, so the API can stream progress. An exception it raises ends the run (the API
+  uses that to stop when the client has gone).
 
 Why not the SDK's tool runner: the loop needs a fake LLM in tests, a hard step cap, a
 per-step trace and the post-check's repair turn between the model's final call and the
@@ -22,7 +25,7 @@ end of the run (ADR 0005).
 from __future__ import annotations
 
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
@@ -53,6 +56,8 @@ class LLMCall(BaseModel):
     input_tokens: int
     output_tokens: int
     ms: int
+    cache_write_tokens: int = 0
+    cache_read_tokens: int = 0
 
 
 class TraceUsage(BaseModel):
@@ -110,10 +115,16 @@ def run(
     system: str = SYSTEM_PROMPT,
     context: Sequence[Excerpt] = (),
     check_numbers: bool = True,
+    on_event: Callable[[LLMCall | Step], None] | None = None,
 ) -> Answer:
     """Answer `question`. `context` is source material given up front (a workflow's
     filing excerpts or computed values); it gets refs and is cited like tool output."""
     started = time.perf_counter()
+
+    def emit(event: LLMCall | Step) -> None:
+        if on_event is not None:
+            on_event(event)
+
     toolbox.refs.clear()  # refs are per run; a reused toolbox must not carry old ones
     tools = toolbox.definitions()
     trace = Trace()
@@ -166,15 +177,17 @@ def run(
         step += 1
         t0 = time.perf_counter()
         resp = llm.create(system=system, messages=messages, tools=tools)
-        trace.llm_calls.append(
-            LLMCall(
-                model=resp.model,
-                stop_reason=resp.stop_reason,
-                input_tokens=resp.usage.input_tokens,
-                output_tokens=resp.usage.output_tokens,
-                ms=int((time.perf_counter() - t0) * 1000),
-            )
+        call = LLMCall(
+            model=resp.model,
+            stop_reason=resp.stop_reason,
+            input_tokens=resp.usage.input_tokens,
+            output_tokens=resp.usage.output_tokens,
+            ms=int((time.perf_counter() - t0) * 1000),
+            cache_write_tokens=int(getattr(resp.usage, "cache_creation_input_tokens", 0) or 0),
+            cache_read_tokens=int(getattr(resp.usage, "cache_read_input_tokens", 0) or 0),
         )
+        trace.llm_calls.append(call)
+        emit(call)
         usage.add(resp.model, resp.usage)
         messages.append({"role": "assistant", "content": resp.content})
 
@@ -226,15 +239,15 @@ def run(
                 except Exception as exc:  # a bug or bad data must not crash the run
                     out, err = f"internal error in {b.name}: {type(exc).__name__}: {exc}", True
                 outputs.append(out)
-            trace.steps.append(
-                Step(
-                    tool=b.name,
-                    input=dict(b.input),
-                    output_summary=_summary(out),
-                    ms=int((time.perf_counter() - ts) * 1000),
-                    error=err,
-                )
+            record = Step(
+                tool=b.name,
+                input=dict(b.input),
+                output_summary=_summary(out),
+                ms=int((time.perf_counter() - ts) * 1000),
+                error=err,
             )
+            trace.steps.append(record)
+            emit(record)
             results.append(
                 {"type": "tool_result", "tool_use_id": b.id, "content": out, "is_error": err}
             )

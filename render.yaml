@@ -1,0 +1,42 @@
+# Render Blueprint: the API + web UI (Docker) and a managed Postgres (pgvector).
+# Render dashboard > New > Blueprint > pick this repo. It asks for the secrets marked
+# `sync: false`. See docs/DEPLOY.md for the steps, env vars and the monthly cost.
+
+databases:
+  - name: footnote-db
+    plan: basic-256mb # $6/month + storage ($0.30/GB); the seed corpus is ~30 MB
+    databaseName: analyst
+    user: analyst
+    postgresMajorVersion: "16"
+    region: oregon # same region as the web service
+    ipAllowList: [] # no outside connections; set your IP here to load the full corpus
+
+services:
+  - type: web
+    name: footnote
+    runtime: docker
+    plan: starter # $7/month, 512 MB: ~140 MB idle, ~310 MB after a question (ADR 0008)
+    region: oregon
+    healthCheckPath: /health
+    autoDeploy: false # deploy on demand, not on every push to main
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: footnote-db
+          property: connectionString
+      - key: ANTHROPIC_API_KEY
+        sync: false # you paste it in the dashboard
+      - key: API_KEYS
+        generateValue: true # one random key; share links as https://<app>/?key=<it>
+      - key: DAILY_SPEND_CAP_USD
+        value: "3"
+      - key: MODEL_CALLS_PER_HOUR
+        value: "20"
+      - key: RATE_LIMIT_PER_MINUTE
+        value: "60"
+      - key: LLM_MODE
+        value: anthropic
+      - key: FORWARDED_ALLOW_IPS
+        value: "*" # Render's edge proxy sets X-Forwarded-For; per-IP limits need the real client
+      - key: SEC_USER_AGENT
+        sync: false # "Your Name you@example.com" (only used if you run ingest from the shell)
