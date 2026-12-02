@@ -18,6 +18,7 @@ import re
 import threading
 from collections.abc import Sequence
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, Protocol
 
 from sqlalchemy import or_, select, update
@@ -140,6 +141,51 @@ class OnnxEmbedder:
     def embed_query(self, text: str) -> list[float]:
         prefix = BGE_QUERY_PREFIX if "bge" in self.name.lower() else ""
         return self._encode([prefix + text])[0]
+
+
+class PrecomputedEmbedder:
+    """Documents whose vectors were computed before (keyed by sha256 of the text) get the
+    stored vector; anything else goes to `inner`. Queries always go to `inner`.
+
+    The eval seed ships BGE vectors for its chunks (`seed_corpus/bge_vectors.npz`), so a
+    fresh `docker compose up` doesn't spend minutes embedding on a small CPU.
+    """
+
+    def __init__(self, inner: Embedder, vectors: dict[str, list[float]]) -> None:
+        self.inner = inner
+        self.vectors = vectors
+        self.name = inner.name
+        self.dim = inner.dim
+        self.hits = 0
+
+    @classmethod
+    def load(cls, inner: Embedder, path: Path) -> PrecomputedEmbedder:
+        import numpy as np
+
+        with np.load(path) as z:
+            if str(z["model"]) != inner.name:
+                return cls(inner, {})
+            vectors = {
+                str(h): v.astype(float).tolist()
+                for h, v in zip(z["sha256"], z["vectors"], strict=True)
+            }
+        return cls(inner, vectors)
+
+    def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        keys = [hashlib.sha256(t.encode("utf-8")).hexdigest() for t in texts]
+        missing = [t for t, k in zip(texts, keys, strict=True) if k not in self.vectors]
+        fresh = iter(self.inner.embed_documents(missing) if missing else [])
+        out = []
+        for k in keys:
+            if k in self.vectors:
+                self.hits += 1
+                out.append(self.vectors[k])
+            else:
+                out.append(next(fresh))
+        return out
+
+    def embed_query(self, text: str) -> list[float]:
+        return self.inner.embed_query(text)
 
 
 _WORD = re.compile(r"[a-z0-9]+")

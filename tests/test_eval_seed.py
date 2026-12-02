@@ -43,3 +43,36 @@ def test_seed_loads_corpus_offline_and_is_idempotent(session_factory: SessionFac
     )
     with session_factory() as s:
         assert s.scalar(select(func.count()).select_from(Chunk)) == first.chunks
+
+
+def test_committed_bge_vectors_cover_every_seed_chunk(session_factory: SessionFactory) -> None:
+    import hashlib
+
+    import numpy as np
+
+    from analyst.db.models import indexed_text
+    from analyst.evals.seed import VECTORS
+
+    seed(session_factory, HashEmbedder())
+    with session_factory() as s:
+        texts = [indexed_text(c, t) for c, t in s.execute(select(Chunk.context, Chunk.text))]
+    with np.load(VECTORS) as z:
+        keys = set(z["sha256"].tolist())
+        assert str(z["model"]) == "BAAI/bge-small-en-v1.5"
+        assert z["vectors"].shape == (len(keys), 384)
+    missing = [t[:60] for t in texts if hashlib.sha256(t.encode()).hexdigest() not in keys]
+    assert not missing, f"re-run scripts/build_seed_vectors.py: {len(missing)} chunks lack vectors"
+
+
+def test_precomputed_embedder_uses_stored_vectors_and_falls_back() -> None:
+    import hashlib
+
+    from analyst.retrieval.embed import PrecomputedEmbedder
+
+    inner = HashEmbedder()
+    known = hashlib.sha256(b"known text").hexdigest()
+    pe = PrecomputedEmbedder(inner, {known: [1.0] + [0.0] * 383})
+    a, b = pe.embed_documents(["known text", "other text"])
+    assert a[0] == 1.0 and b == inner.embed_query("other text")
+    assert pe.hits == 1 and pe.name == inner.name
+    assert pe.embed_query("known text") == inner.embed_query("known text")  # queries: the model

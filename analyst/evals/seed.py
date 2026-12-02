@@ -40,6 +40,7 @@ from analyst.edgar.client import SecClient, TokenBucket
 from analyst.retrieval.embed import (
     Embedder,
     HashEmbedder,
+    PrecomputedEmbedder,
     embed_pending,
     installed,
     model_embedder,
@@ -48,6 +49,9 @@ from analyst.retrieval.index import store_parsed
 from analyst.retrieval.parse import ParsedFiling, Section
 
 CORPUS = Path(__file__).parent / "seed_corpus"
+# BGE vectors of the corpus's chunks (scripts/build_seed_vectors.py), used when seeding with
+# the BGE model so the first start needn't embed ~1,000 chunks on a small CPU.
+VECTORS = CORPUS / "bge_vectors.npz"
 TICKERS = ("AAPL", "MSFT", "NVDA", "JPM")
 SEED_UA = "analyst-agent-eval-seed seed@example.com"
 SessionFactory = Callable[[], AbstractContextManager[Session]]
@@ -136,8 +140,11 @@ def seed(
             )
             chunks += store_parsed(s, filing, parsed, f["source_sha256"], existing)
             stored += 1
+    emb = embedder or pick_embedder("auto")
+    if VECTORS.is_file() and not isinstance(emb, HashEmbedder):
+        emb = PrecomputedEmbedder.load(emb, VECTORS)
     with session_factory() as s:
-        embedded = embed_pending(s, embedder or pick_embedder("auto"))
+        embedded = embed_pending(s, emb)
     return SeedReport(report.total.facts, report.total.filings, stored, chunks, embedded)
 
 

@@ -16,5 +16,28 @@ services:
       timeout: 3s
       retries: 10
 
+  # The API + web UI at http://localhost:8000 (`docker compose up`). On an empty database it
+  # migrates and loads the 4-company seed corpus (AAPL, MSFT, NVDA, JPM). Put
+  # ANTHROPIC_API_KEY in .env to ask questions; comps, citations and history work without it.
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${APP_HOST_PORT:-8000}:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # These win over .env, which points at the host's Postgres for local development.
+      DATABASE_URL: postgresql+psycopg://analyst:analyst@db:5432/analyst
+      API_KEYS: ${API_KEYS:-}
+      LLM_MODE: ${LLM_MODE:-anthropic}
+      DAILY_SPEND_CAP_USD: ${DAILY_SPEND_CAP_USD:-2}
+    volumes:
+      - outputs:/app/output
+
 volumes:
   pgdata:
+  outputs:
