@@ -7,7 +7,7 @@
 # (onnxruntime for the BGE embedder, no torch) and downloads the pinned BGE ONNX model, so
 # the container needs no network at runtime except the Anthropic API.
 
-FROM node:22-slim AS web
+FROM node:25-slim AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
