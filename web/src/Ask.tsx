@@ -32,7 +32,7 @@ function Steps({ items, running }: { items: Live[]; running: boolean }) {
             <span className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${it.step.error ? 'bg-red-500' : 'bg-emerald-500'}`} />
             <div className="min-w-0">
               <span className="font-medium text-slate-800">{TOOL_LABELS[it.step.tool] ?? it.step.tool}</span>
-              <span className="ml-2 text-[12px] text-slate-400">{duration(it.step.ms)}</span>
+              <span className="ml-2 text-[12px] whitespace-nowrap text-slate-400">{duration(it.step.ms)}</span>
               {inputSummary(it.step) && <div className="truncate text-[12px] text-slate-500">{inputSummary(it.step)}</div>}
               {it.step.error && <div className="line-clamp-3 text-[12px] text-red-700" title={it.step.output_summary}>{it.step.tool === 'submit_answer' ? 'Post-check sent the answer back: ' : ''}{it.step.output_summary}</div>}
             </div>

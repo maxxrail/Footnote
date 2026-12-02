@@ -8,6 +8,7 @@ databases:
     databaseName: analyst
     user: analyst
     postgresMajorVersion: "16"
+    region: oregon # same region as the web service
     ipAllowList: [] # no outside connections; set your IP here to load the full corpus
 
 services:

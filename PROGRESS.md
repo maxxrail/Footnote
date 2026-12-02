@@ -1,6 +1,6 @@
 # Progress
 
-**Current part:** 5 (in review). Next: 6
+**Current part:** 6 (in review; the deploy needs Maxx). Next: none, all 6 built
 
 | Part | Name | Status |
 |------|------|--------|
@@ -8,8 +8,8 @@
 | 2 | Filing search with citations (hybrid retrieval) | done (v0.2.0); check 3 waived by Maxx: hybrid 14/15 vs vector 15/15 on gold, tied 20/20 on held-out |
 | 3 | The analyst agent (tools, deterministic math, cited answers) | done (v0.3.0) |
 | 4 | Banker deliverables (comps → Excel, tearsheet, earnings brief) | done (v0.4.0); check 3 recalculated in LibreOffice, not Excel |
-| 5 | Evals (golden set, numeric + citation graders, CI gate) | in review (v0.5.0); 20 human labels pending (Maxx) |
-| 6 | Ship it (API, web UI, Docker, deploy, observability, demo) | not started |
+| 5 | Evals (golden set, numeric + citation graders, CI gate) | done (v0.5.0); 20 human labels pending (Maxx) |
+| 6 | Ship it (API, web UI, Docker, deploy, observability, demo) | in review (v0.6.0); check 2 (deployed URL) waits on Maxx's Render account |
 
 ## Decisions
 <!-- Claude Code: record judgment calls here, one line each, with the part number. -->
@@ -85,6 +85,19 @@
 - P5: One judge call (`qual-28-PNC`) returned degenerate JSON (`}</br>` repeated until it broke). The judge now retries once, and a lost attempt is charged at an upper bound (prompt chars / 3 in + max_tokens out). The baseline was not re-run for it, to stay in budget: 223/224 graded.
 - P5: Ablations run on a fixed 60-item stratified subset (`evals/baseline/ablation_ids.txt`: 4 numeric per template, 16 qualitative, 12 refusal, 26 tickers). The "none" row is the baseline restricted to those ids, so no fourth run was paid for.
 - P5: Total live spend for Part 5 on 2026-12-01: $9.41 (Maxx's cap: $12). Breakdown: smoke $0.29 + $0.28, full $3.19 + $3.12, ablations $0.49 + $0.88 + $1.16.
+
+- P6: ADR 0008: one small container; BGE on onnxruntime instead of torch (max diff 2.4e-7; 312 MiB after a question with its memory arena off, 410 with it on); API keys + per-key limits + a daily $ cap; the CI browser test runs the real image in replay mode.
+- P6: Routes are at the root as the spec names them (`/ask`, `/workflows`, ...). The UI uses hash routes (`#/workflows`), so the two never clash; the built UI is served at `/` by the same app.
+- P6: `/ask` is a POST that streams SSE, so the UI reads it with `fetch` + a stream reader (EventSource only does GET). A keep-alive comment goes out every 15 s for proxies.
+- P6: Spans come from the agent's own trace: each model call and tool step is recorded as it finishes (`loop.run(on_event=...)`), and the API turns them into spans timed back from their end. No OpenTelemetry SDK: the spans are stored as JSON in `request_traces` ("OpenTelemetry-style" in the spec).
+- P6: `/health` and `/config` aren't stored as traces (polled often); everything else under an API route is.
+- P6: Downloads need the key header, so the UI fetches a file as a blob and saves it; a plain link would have to put the key in the URL.
+- P6: Workflow runs are created first (`Workflow.start`) so `POST /workflows/{type}` can return the id at once; the run executes in a thread pool. Runs left queued or running by a restart are marked failed at startup.
+- P6: The daily spend cap applies only when `LLM_MODE=anthropic`; replay costs nothing (its recorded costs still show, labelled).
+- P6: `postgres://` / `postgresql://` URLs (Render, Heroku) are rewritten to `postgresql+psycopg://`, because only psycopg 3 is installed.
+- P6: The seed's BGE vectors are float16 (0.78 MB) to stay under the repo's 1 MB file hook; top 10 results were identical to float32 on 10 of 10 queries. The demo GIF (2.4 MB) is the one file exempted from the hook, by exact path.
+- P6: Answers are markdown (bold, tables, bullets). The UI renders a small subset itself, as React text nodes (no HTML injection), with `[^n]` markers as buttons.
+- P6: The `.env.example` file can't be read or edited from this session; the new variable names are listed in docs/DEPLOY.md (see Notes for Maxx).
 
 ## Acceptance results
 <!-- Claude Code: paste the output of each part's acceptance checks here when done. -->
@@ -759,6 +772,112 @@ as caught. The string was fixed and the full run repeated.
   objects. A new live run would apply them (~$3.20).
 
 
+### Part 6 (2026-12-02)
+
+**Check 1: `docker compose up` from a fresh clone gives a working app at localhost. PASS.**
+- `git clone` of the branch into an empty folder (no `.env`, no `data/raw`), then
+  `docker compose -p footnote-fresh up -d` on spare ports, with a new, empty Postgres volume.
+- The app migrated, saw an empty DB and loaded the seed corpus: `facts 6672, chunks 1022,
+  embedded 1022`. That took 4 s from `empty database` to `seeded` (pre-computed BGE vectors).
+  `/health` was ok.
+- **Without a key:**
+  - `/companies` returned AAPL, JPM, MSFT, NVDA;
+  - `POST /workflows/comps {"ticker":"MSFT"}` succeeded ("EV/Revenue 10.6x vs peer median
+    10.7x ...") and the .xlsx downloaded (200, 13,290 bytes);
+  - `/ask` returned 503 "ANTHROPIC_API_KEY is not set on the server.";
+  - the UI loaded at `/`.
+- **With `.env` added:** the Playwright smoke test passed against it with the live model
+  (12.2 s). The answer had 4 citations (2 XBRL facts, 1 computed, 1 filing passage), no
+  uncited or unverified numbers, and cost $0.041.
+- **Memory** (`docker stats`): 140 MiB idle, 312 MiB after a question with onnxruntime's arena
+  off (410 MiB with it on).
+
+**Check 2: the deployed URL works and the README links to it. NOT DONE: needs Maxx.**
+- `render.yaml` and `docs/DEPLOY.md` are ready.
+- Creating the Render account, adding a payment method and pasting `ANTHROPIC_API_KEY` are
+  Maxx's to do (see Notes for Maxx).
+- Once it is live: run the smoke test against the URL, and put the link in the README's "Try
+  it" line.
+
+**Check 3: Playwright smoke test (ask a question, see an answer with ≥ 1 citation, open it). PASS.**
+`web/e2e/smoke.spec.ts`:
+1. asks the question (an example, or `E2E_QUESTION`);
+2. waits for the live step list and then the answer;
+3. requires at least one footnote and a sources list;
+4. opens footnote 1 and checks the side panel has a sec.gov link;
+5. opens a filing citation and checks the highlighted passage is non-empty and shows "Exact
+   text verified".
+
+`E2E_EXPECT_PASSAGE=1` (CI) fails the test if no filing passage was cited.
+
+| Where | Model | Result |
+|---|---|---|
+| Local API on the full 25-company DB (NVIDIA margin question) | live | passed, 1.1 min, $0.084 |
+| Fresh-clone `docker compose up` (Apple revenue question) | live | passed, 12.2 s, $0.041 |
+| CI: the built image, seed corpus (hash), `LLM_MODE=replay` | replayed | passed (run 46822410421, job "Docker build and browser smoke test") |
+| Same as CI, emulated locally against `analyst_seed` | replayed | passed, 1.0 s |
+
+**Check 4: README polished top to bottom; PROGRESS shows all 6 parts. PARTLY DONE.**
+The README now opens with, in order:
+- the demo GIF (a live run recorded with Playwright, `docs/img/demo.gif`);
+- the "Try it" line, waiting on check 2;
+- the eval headline table;
+- a Mermaid architecture diagram;
+- "What I'd build next at Rogo".
+
+It also has a Part 6 section and a one-command quick start. PROGRESS lists all 6 parts; Part 6
+stays "in review" until the deploy is live.
+
+**Also verified**
+- **Tests:** `pytest`: 369 passed, 8 live deselected. 22 are new API tests on the synthetic
+  corpus with a scripted LLM, covering:
+  - auth, prefix keys, rate limits, the hourly model-call cap, and the daily cap including
+    yesterday's spend;
+  - the SSE event order, run storage, and traces with LLM and tool spans;
+  - the citation resolver (exact span, hash verify, facts);
+  - background comps and downloads restricted to recorded files;
+  - restart clean-up, admin stats, and replay-book matching.
+- **Seed vectors:** a test checks the committed seed vectors cover every chunk the seed makes.
+- **Embedder equivalence:** ONNX vs sentence-transformers on 200 stored chunks: max |diff|
+  2.4e-7, min cosine 0.99999986. Vs the vectors already in the DB: 2.3e-7.
+- **Live model spend in Part 6:** $0.16 of the $3 cap (3 questions).
+
+**Mutation checks** (`uv run python scripts/mutation_check_part6.py`, run alone): **16/16** caught.
+The first run caught 13/16. The three misses were real test gaps:
+- a key that is a prefix of the real one was accepted;
+- yesterday's spend alone already blocked the call, so "today only" was never tested;
+- the download test's `..%2F` path was rejected by routing before the code under test ran.
+
+The tests were tightened, and then all 16 were caught.
+```
+CAUGHT | a wrong or missing API key is rejected (accepted) | 1 failed
+CAUGHT | keys compare in full (any key that is a prefix of a real one matches) | 1 failed
+CAUGHT | the per-key request limit applies (never) | 1 failed
+CAUGHT | the rate-limit window slides (old requests never expire) | 1 failed
+CAUGHT | the hourly model-call limit applies (never) | 1 failed
+CAUGHT | the daily spend cap blocks model calls (never) | 1 failed
+CAUGHT | the spend cap counts only today's spend (all time) | 1 failed
+CAUGHT | downloads only serve files the run recorded (any path under the output dir) | 1 failed
+CAUGHT | citation resolve returns the exact span (off by one) | 1 failed
+CAUGHT | citation resolve checks the hash (always verified) | 1 failed
+CAUGHT | unsafe client request ids are replaced (echoed as given) | 1 failed
+CAUGHT | API requests are stored as traces (never) | 1 failed
+CAUGHT | the agent streams each tool step (silently) | 1 failed
+CAUGHT | runs a restart interrupted are marked failed (left running) | 1 failed
+CAUGHT | pre-computed vectors are used only for the same text (any text) | 1 failed
+CAUGHT | postgres:// URLs are rewritten for psycopg 3 (left as given) | 2 failed, 1 passed
+```
+
+**CI:** gitleaks flagged the two fake test keys (`tests/test_api.py` `KEY`, and the CI browser
+test's key). They are listed in `.gitleaksignore` as reviewed false positives.
+
+**Not verified:**
+- **The deploy itself** (check 2): Render's build, its 512 MB limit under a tearsheet, and
+  start-up there.
+- **Real Excel:** the downloaded comps file was checked by size and zip header only here (Part 4
+  verified the workbook itself).
+- **Browsers:** Playwright ran Chromium only.
+
 ## Notes for Maxx
 <!-- Anything the user has to do by hand (keys, Docker, accounts). -->
 - `.env` holds your `SEC_USER_AGENT` (you created it). It is gitignored.
@@ -774,4 +893,18 @@ as caught. The string was fixed and the full run repeated.
 - **Optional: open one comps workbook in real Excel** (Excel for the web works; Excel desktop isn't installed). LibreOffice already recalculated all three with no errors. A screenshot of the Comps sheet would fill the README placeholder.
 - **Part 5, the 20 human labels (needed for judge agreement):** open `evals/human_labels.csv` in Excel and fill in `correct`, `complete` and `grounded` (1-5) for each of the 20 answers. The judge's scores are hidden so they don't anchor you. Then run `uv run python -m analyst.evals.human_labels agreement` and commit the CSV and `analyst/evals/datasets/human_labels.jsonl`.
 - `analyst_seed` is the seed-only DB used to record the CI smoke replay. Keep it for re-recording after prompt changes (ADR 0007), or drop it: `docker exec footnote-db-1 dropdb -U analyst analyst_seed`.
-- After merging: tag `v0.5.0` on main.
+- **Part 6, deploy (check 2):** follow `docs/DEPLOY.md`. In short: merge the PR, create a
+  Render account with a payment method, then New > Blueprint > this repo. Paste
+  `ANTHROPIC_API_KEY` and `SEC_USER_AGENT` when asked, and Apply. Copy the generated `API_KEYS`
+  value and open `https://<service>.onrender.com/?key=<it>`. Then tell Claude Code the URL so it
+  can run the smoke test against it and fill in the README's "Try it" line. Hosting is about
+  $13/month. Model spend is capped at `DAILY_SPEND_CAP_USD` ($3/day).
+- **`.env.example`:** Claude Code can't read or edit it. Please add the new optional names
+  (all documented in `docs/DEPLOY.md`): `API_KEYS`, `DAILY_SPEND_CAP_USD`,
+  `MODEL_CALLS_PER_HOUR`, `RATE_LIMIT_PER_MINUTE`, `LLM_MODE`, `PRICES_PATH`, `LOG_JSON`.
+- **Local Docker:** `docker compose up` now also starts the app on :8000, against your existing
+  `analyst` DB (all 25 companies; it doesn't re-seed a DB that has data). `docker compose up -d db`
+  starts only Postgres, as before.
+- The fresh-clone test left a compose project `footnote-fresh` (app + db + volumes). Remove it
+  with `docker compose -p footnote-fresh down -v`, or Claude Code can.
+- After merging: tag `v0.6.0` on main.
