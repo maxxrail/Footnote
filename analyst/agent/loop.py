@@ -14,7 +14,8 @@
 - Every model call and tool call is timed and recorded in `Answer.trace`, with tokens and
   dollar cost summed in `trace.usage`.
 - `on_event` (optional) is called with each `LLMCall` and each tool `Step` as soon as it
-  is recorded, so the API can stream progress. It must not raise.
+  is recorded, so the API can stream progress. An exception it raises ends the run (the API
+  uses that to stop when the client has gone).
 
 Why not the SDK's tool runner: the loop needs a fake LLM in tests, a hard step cap, a
 per-step trace and the post-check's repair turn between the model's final call and the
@@ -55,6 +56,8 @@ class LLMCall(BaseModel):
     input_tokens: int
     output_tokens: int
     ms: int
+    cache_write_tokens: int = 0
+    cache_read_tokens: int = 0
 
 
 class TraceUsage(BaseModel):
@@ -180,6 +183,8 @@ def run(
             input_tokens=resp.usage.input_tokens,
             output_tokens=resp.usage.output_tokens,
             ms=int((time.perf_counter() - t0) * 1000),
+            cache_write_tokens=int(getattr(resp.usage, "cache_creation_input_tokens", 0) or 0),
+            cache_read_tokens=int(getattr(resp.usage, "cache_read_input_tokens", 0) or 0),
         )
         trace.llm_calls.append(call)
         emit(call)

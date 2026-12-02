@@ -829,21 +829,28 @@ It also has a Part 6 section and a one-command quick start. PROGRESS lists all 6
 stays "in review" until the deploy is live.
 
 **Also verified**
-- **Tests:** `pytest`: 369 passed, 8 live deselected. 22 are new API tests on the synthetic
+- **Tests:** `pytest`: 380 passed, 8 live deselected. 33 are new API tests on the synthetic
   corpus with a scripted LLM, covering:
   - auth, prefix keys, rate limits, the hourly model-call cap, and the daily cap including
     yesterday's spend;
   - the SSE event order, run storage, and traces with LLM and tool spans;
   - the citation resolver (exact span, hash verify, facts);
   - background comps and downloads restricted to recorded files;
-  - restart clean-up, admin stats, and replay-book matching.
+  - restart clean-up, admin stats, and replay-book matching;
+  - after the review: unpriced and failed runs still count toward the cap, a run stops
+    when its client leaves, workflow traces, untraced 401s and polls, trace pruning, the
+    replay corpus guard, and request ids on 422s and 404s.
+- **ONNX embedder:** a unit test with a fake session covers CLS pooling, the L2 norm,
+  batching, input-name filtering and the query prefix.
+- **Smoke eval after the review fixes:** replayed with the gate on the seed DB, 90.0%
+  overall; the gate passed.
 - **Seed vectors:** a test checks the committed seed vectors cover every chunk the seed makes.
 - **Embedder equivalence:** ONNX vs sentence-transformers on 200 stored chunks: max |diff|
   2.4e-7, min cosine 0.99999986. Vs the vectors already in the DB: 2.3e-7.
 - **Live model spend in Part 6:** $0.16 of the $3 cap (3 questions).
 
-**Mutation checks** (`uv run python scripts/mutation_check_part6.py`, run alone): **16/16** caught.
-The first run caught 13/16. The three misses were real test gaps:
+**Mutation checks** (`uv run python scripts/mutation_check_part6.py`, run alone): **24/24** caught.
+The last 8 are for the review fixes. The first run caught 13/16. The three misses were real test gaps:
 - a key that is a prefix of the real one was accepted;
 - yesterday's spend alone already blocked the call, so "today only" was never tested;
 - the download test's `..%2F` path was rejected by routing before the code under test ran.
@@ -866,7 +873,38 @@ CAUGHT | the agent streams each tool step (silently) | 1 failed
 CAUGHT | runs a restart interrupted are marked failed (left running) | 1 failed
 CAUGHT | pre-computed vectors are used only for the same text (any text) | 1 failed
 CAUGHT | postgres:// URLs are rewritten for psycopg 3 (left as given) | 2 failed, 1 passed
+CAUGHT | an unpriced model's calls count toward the cap (stored as no cost) | 1 failed
+CAUGHT | a failed run's paid calls are counted (not counted) | 1 failed
+CAUGHT | workflow runs store their own trace (never) | 1 failed
+CAUGHT | 401s are not stored as traces (stored) | 1 failed
+CAUGHT | old traces are deleted at startup (kept forever) | 1 failed
+CAUGHT | replay refuses a corpus it wasn't recorded on (any corpus) | 1 failed
+CAUGHT | anthropic mode refuses a model with no price (accepted) | 1 failed
+CAUGHT | the ONNX embedder pools the CLS token (mean of all tokens) | 1 failed
 ```
+
+**part-reviewer findings and what was done**
+| # | Finding | Action |
+|---|---|---|
+| 1 | The spend cap ignored runs whose cost was unknown (a model not in `PRICES`, or a server-side fallback model) | **Fixed.** Each model call is costed as it happens; an unpriced model counts at the highest known prices. The server refuses `anthropic` mode with an unpriced `ANTHROPIC_MODEL`. Tests and mutations. |
+| 2 | Failed or abandoned asks: their spend wasn't counted, a disconnected client's run kept calling the model, and the ADR understated the overshoot | **Fixed.** The running cost is stored even when the run fails. A disconnect stops the run at its next model or tool call (status `cancelled`). The ADR now says the cap can overshoot by the runs in flight (at most 4). Tests and mutations. |
+| 3 | 1 s workflow polling could use up the shared per-key limit, and one failed poll stopped polling for good | **Fixed.** Polls every 3 s. A failed poll shows a note and retries after 10 s. Status polls aren't stored as traces. |
+| 4 | A generated key containing `+` breaks a `?key=` link | **Fixed.** The UI turns a space back into `+`; DEPLOY says so. |
+| 5 | Local compose exposed an open, model-backed API to the LAN and trusted any `X-Forwarded-For` | **Fixed.** Compose binds `127.0.0.1`; `FORWARDED_ALLOW_IPS` defaults to loopback, and Render sets `*`. |
+| 6 | Replay mode on another corpus could show citations that don't support the sentence | **Fixed.** The server refuses replay unless the DB is the hash-embedded seed. The docs call replay CI-only. Test and mutation. |
+| 7 | The workflow span was never stored; `obs.span` was dead code | **Fixed.** A workflow run stores its own trace (same request id) with a span per step. The dead helper was removed and the README reworded. Test and mutation. |
+| 8 | The spend-cap DB query ran on the event loop | **Fixed.** `/ask` runs the guard in a thread (`asyncio.to_thread`). |
+| 9 | `.env.example` lacks the new names | Needs Maxx (Claude Code can't read it). Listed in Notes for Maxx. |
+| 10 | Traces grow without limit; 401s and polls are stored | **Fixed.** 401s and status polls aren't stored, and traces older than `TRACE_RETENTION_DAYS` (30) are deleted at startup. Tests and mutations. |
+| 11 | A call the spend cap refused still used up an hourly slot | **Fixed.** The cap is checked first. |
+| 12 | Test gaps: `OnnxEmbedder`, replay 503 over HTTP | **Fixed.** A unit test with a fake session and tokenizer (and a mutation); an HTTP replay test. Keep-alive and trace-store failure are still untested. |
+| 13 | Doc mismatches ($14 vs $13, "deployed demo" listed as built, the ADR overshoot) | **Fixed.** |
+| 14 | The citation panel showed a red badge when there was no hash; the fact view kept a stale error | **Fixed.** A neutral "Not hash-checked" badge; the error is cleared. |
+| 15 | Two CI lines had lost their `\` continuations | **Fixed.** |
+| 16 | Everyone with the shared key sees everyone's questions; the key can sit in edge logs | Documented in DEPLOY (step 6) and ADR 0008. Per-user history needs accounts (ADR 0008, "revisit"). |
+| 17 | Routing 404s and validation 422s had no `request_id` in the body | **Fixed.** Handlers for Starlette's `HTTPException` and `RequestValidationError`. Test. |
+| 18 | `.gitleaksignore` entries are tied to commit SHAs, so a squash merge would fail gitleaks on main | **Fixed.** Inline `gitleaks:allow` on both lines as well. |
+| 19 | The ONNX path would load BGE's revision for any model name | **Fixed.** It refuses a model other than BGE with a clear message. |
 
 **CI:** gitleaks flagged the two fake test keys (`tests/test_api.py` `KEY`, and the CI browser
 test's key). They are listed in `.gitleaksignore` as reviewed false positives.
@@ -877,6 +915,8 @@ test's key). They are listed in `.gitleaksignore` as reviewed false positives.
 - **Real Excel:** the downloaded comps file was checked by size and zip header only here (Part 4
   verified the workbook itself).
 - **Browsers:** Playwright ran Chromium only.
+- **The loopback port binding** was added after the fresh-clone test. It changes only which
+  interface the port listens on.
 
 ## Notes for Maxx
 <!-- Anything the user has to do by hand (keys, Docker, accounts). -->
@@ -901,8 +941,9 @@ test's key). They are listed in `.gitleaksignore` as reviewed false positives.
   $13/month. Model spend is capped at `DAILY_SPEND_CAP_USD` ($3/day).
 - **`.env.example`:** Claude Code can't read or edit it. Please add the new optional names
   (all documented in `docs/DEPLOY.md`): `API_KEYS`, `DAILY_SPEND_CAP_USD`,
-  `MODEL_CALLS_PER_HOUR`, `RATE_LIMIT_PER_MINUTE`, `LLM_MODE`, `PRICES_PATH`, `LOG_JSON`.
-- **Local Docker:** `docker compose up` now also starts the app on :8000, against your existing
+  `MODEL_CALLS_PER_HOUR`, `RATE_LIMIT_PER_MINUTE`, `LLM_MODE`, `PRICES_PATH`, `LOG_JSON`,
+  `FORWARDED_ALLOW_IPS`, `TRACE_RETENTION_DAYS`.
+- **Local Docker:** `docker compose up` now also starts the app on 127.0.0.1:8000, against your existing
   `analyst` DB (all 25 companies; it doesn't re-seed a DB that has data). `docker compose up -d db`
   starts only Postgres, as before.
 - The fresh-clone test left a compose project `footnote-fresh` (app + db + volumes). Remove it

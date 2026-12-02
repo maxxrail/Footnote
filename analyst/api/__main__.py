@@ -73,7 +73,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # pragma: no cover - server
         port=args.port,
         log_config=None,
         proxy_headers=True,
-        forwarded_allow_ips="*",
+        forwarded_allow_ips=settings.forwarded_allow_ips,
     )
     return 0
 

@@ -3,8 +3,9 @@
 `build_services(settings)` wires the real ones. The LLM is chosen per question:
 - `LLM_MODE=anthropic` (default): the real model. Needs `ANTHROPIC_API_KEY`.
 - `LLM_MODE=replay`: the recorded smoke-eval answers (`evals/recordings/smoke.json`),
-  keyed by question text. Only those questions can be asked; no key is needed. CI's
-  browser test runs this way against the seed corpus.
+  keyed by question text. Only those questions can be asked; no key is needed. It is for
+  CI's browser test: the recording only lines up with the corpus it was made on (the
+  4-company seed with the hash embedder), so the server refuses to start on any other.
 """
 
 from __future__ import annotations
@@ -116,11 +117,33 @@ def corpus_embedder(session_factory: SessionFactory) -> Callable[[], Embedder]:
     return get
 
 
+def check_replay_corpus(session_factory: SessionFactory) -> None:
+    """Replayed answers cite refs by number; on another corpus the tools hand out different
+    refs, so a recorded `[^n]` could point at a passage that doesn't support the sentence."""
+    from analyst.db.models import Company
+    from analyst.evals.seed import TICKERS
+    from analyst.retrieval.embed import HashEmbedder
+
+    with session_factory() as s:
+        tickers = set(s.scalars(select(Company.ticker)))
+        models = set(s.scalars(select(Chunk.embed_model).distinct()))
+    if tickers != set(TICKERS) or models != {HashEmbedder.name}:
+        raise SystemExit(
+            "LLM_MODE=replay needs the corpus the recording was made on: the seed tickers "
+            f"{sorted(TICKERS)} embedded with the hash embedder "
+            "(`python -m analyst.evals.seed --embedder hash` on an empty database). "
+            f"This database has {len(tickers)} companies; chunks from "
+            f"{sorted(map(str, models))}."
+        )
+
+
 def build_services(settings: Settings) -> Services:  # pragma: no cover - wiring
     from analyst.evals.datasets import DATASETS
+    from analyst.llm.client import PRICES
 
     prices = CsvPriceProvider(settings.prices_path or settings.prices_csv)
     if settings.llm_mode == "replay":
+        check_replay_corpus(session_scope)
         book = ReplayBook(settings.replay_path, DATASETS / "smoke.jsonl")
         llm_for: Callable[[str], LLMClient] = book.llm_for
         examples = book.questions
@@ -129,6 +152,12 @@ def build_services(settings: Settings) -> Services:  # pragma: no cover - wiring
             raise LLMUnavailable("Workflows that call the model need LLM_MODE=anthropic.")
 
     elif settings.llm_mode == "anthropic":
+        if settings.anthropic_model not in PRICES:
+            # the spend cap counts dollars; a model with no price would count as free
+            raise SystemExit(
+                f"ANTHROPIC_MODEL={settings.anthropic_model!r} has no price in "
+                "analyst/llm/client.py PRICES; add it so the daily spend cap can count it."
+            )
         examples = EXAMPLES
 
         def workflow_llm() -> LLMClient:

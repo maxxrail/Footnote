@@ -102,8 +102,8 @@ MUTS = [
     (
         "API requests are stored as traces (never)",
         APP,
-        "            if isinstance(matched, APIRoute) and route not in UNTRACED:",
-        "            if False:",
+        "                isinstance(matched, APIRoute)\n",
+        "                False\n",
         [T + "test_ask_is_traced_with_llm_and_tool_spans"],
     ),
     (
@@ -133,6 +133,63 @@ MUTS = [
         '        for prefix in ("postgres://", "postgresql://"):',
         "        for prefix in ():",
         [T_CFG + "test_database_url_always_uses_psycopg3"],
+    ),
+    # -- part-reviewer fixes ---------------------------------------------------------------
+    (
+        "an unpriced model's calls count toward the cap (stored as no cost)",
+        APP,
+        "            cost = known if known is not None else spent[0]",
+        "            cost = known",
+        [T + "test_an_unpriced_model_still_counts_toward_the_spend_cap"],
+    ),
+    (
+        "a failed run's paid calls are counted (not counted)",
+        APP,
+        "                spent[0] += capped_cost_usd(",
+        "                spent[0] += 0 * capped_cost_usd(",
+        [T + "test_a_failed_run_still_records_what_it_spent"],
+    ),
+    (
+        "workflow runs store their own trace (never)",
+        APP,
+        "            store_workflow_trace(rid, kid, wtype, result)",
+        "            pass",
+        [T + "test_workflow_runs_get_their_own_trace"],
+    ),
+    (
+        "401s are not stored as traces (stored)",
+        APP,
+        "                and status != 401\n",
+        "",
+        [T + "test_401s_and_status_polls_are_not_stored_as_traces"],
+    ),
+    (
+        "old traces are deleted at startup (kept forever)",
+        APP,
+        "                s.execute(delete(RequestTrace).where(RequestTrace.created_at < cutoff))",
+        "                pass",
+        [T + "test_startup_deletes_old_traces"],
+    ),
+    (
+        "replay refuses a corpus it wasn't recorded on (any corpus)",
+        "analyst/api/services.py",
+        "    if tickers != set(TICKERS) or models != {HashEmbedder.name}:",
+        "    if False:",
+        [T + "test_replay_mode_refuses_a_corpus_it_was_not_recorded_on"],
+    ),
+    (
+        "anthropic mode refuses a model with no price (accepted)",
+        "analyst/api/services.py",
+        "        if settings.anthropic_model not in PRICES:",
+        "        if False:",
+        [T + "test_anthropic_mode_refuses_an_unpriced_model"],
+    ),
+    (
+        "the ONNX embedder pools the CLS token (mean of all tokens)",
+        EMB,
+        "                cls = hidden[:, 0, :]",
+        "                cls = hidden.mean(axis=1)",
+        [T_SEED + "test_onnx_embedder_pools_the_cls_token_and_normalises"],
     ),
 ]
 

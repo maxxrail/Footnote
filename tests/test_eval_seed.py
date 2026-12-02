@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 
+import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -76,3 +77,43 @@ def test_precomputed_embedder_uses_stored_vectors_and_falls_back() -> None:
     assert a[0] == 1.0 and b == inner.embed_query("other text")
     assert pe.hits == 1 and pe.name == inner.name
     assert pe.embed_query("known text") == inner.embed_query("known text")  # queries: the model
+
+
+def test_onnx_embedder_pools_the_cls_token_and_normalises() -> None:
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from analyst.retrieval.embed import BGE_QUERY_PREFIX, OnnxEmbedder
+
+    seen: list[list[str]] = []
+    feeds: list[dict] = []
+
+    class Tok:
+        def encode_batch(self, texts: list[str]) -> list[SimpleNamespace]:
+            seen.append(texts)
+            return [
+                SimpleNamespace(ids=[1, 2], attention_mask=[1, 1], type_ids=[0, 0]) for _ in texts
+            ]
+
+    class Session:
+        def get_inputs(self) -> list[SimpleNamespace]:
+            # this export takes no token_type_ids: the embedder must not send them
+            return [SimpleNamespace(name="input_ids"), SimpleNamespace(name="attention_mask")]
+
+        def run(self, _: object, feed: dict) -> list[np.ndarray]:
+            feeds.append(feed)
+            n = feed["input_ids"].shape[0]
+            hidden = np.zeros((n, 2, 384), dtype=np.float32)
+            hidden[:, 0, 0], hidden[:, 0, 1] = 3.0, 4.0  # CLS token: norm 5
+            hidden[:, 1, 2] = 100.0  # a later token, which CLS pooling ignores
+            return [hidden]
+
+    e = OnnxEmbedder(batch_size=2)
+    e._session, e._tokenizer = Session(), Tok()
+    vecs = e.embed_documents(["a", "b", "c"])
+    assert len(vecs) == 3 and [len(b) for b in seen] == [2, 1]  # batched
+    assert vecs[0][:3] == pytest.approx([0.6, 0.8, 0.0])  # CLS, L2-normalised
+    assert all(set(f) == {"input_ids", "attention_mask"} for f in feeds)
+    e.embed_query("q")
+    assert seen[-1] == [BGE_QUERY_PREFIX + "q"]  # BGE's query instruction

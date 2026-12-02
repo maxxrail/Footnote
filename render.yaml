@@ -36,5 +36,7 @@ services:
         value: "60"
       - key: LLM_MODE
         value: anthropic
+      - key: FORWARDED_ALLOW_IPS
+        value: "*" # Render's edge proxy sets X-Forwarded-For; per-IP limits need the real client
       - key: SEC_USER_AGENT
         sync: false # "Your Name you@example.com" (only used if you run ingest from the shell)

@@ -54,7 +54,9 @@ Part 6 puts the agent behind a public URL that someone can open from a link. Fou
   - Keys come from `API_KEYS` and are compared in constant time. Only a 12-character sha256
     prefix is logged or stored. The UI takes a key from `?key=` once, so a shareable link
     works.
-  - Limits: 60 requests a minute and 20–30 model calls an hour, per key.
+  - Limits: 60 requests a minute and 20–30 model calls an hour, per key. Render's
+    blueprint generates one key, so every visitor with the link shares these limits and
+    sees the same history.
   - The daily $ cap is summed from the stored ask and workflow runs, so it survives restarts.
   - Accounts would be more work for a demo with a handful of users.
 - **3(c): replay.** CI builds the real image, loads the seed corpus with the hash embedder
@@ -70,10 +72,18 @@ Part 6 puts the agent behind a public URL that someone can open from a link. Fou
 
 - **One process.** Rate limits are in memory, per process. A second instance would double
   them; they would need to move to Postgres or Redis.
-- **The spend cap is checked before a run, not during one.** One question can overshoot it by
-  its own cost (cents). A workflow can overshoot by its few agent calls.
-- **Replay mode answers only the 20 recorded questions.** It is a CI and offline-demo mode,
-  not a product mode; the UI labels it.
+- **The spend cap is checked before a run, not during one.** It can overshoot by the cost of
+  the questions and workflows already in flight when it is reached: cents each, at most 4
+  running at once (the worker pool).
+  - Every model call is counted, even if the run then fails or the client leaves. A call to
+    a model with no price counts at the highest known prices.
+  - The server won't start in `anthropic` mode with an unpriced `ANTHROPIC_MODEL`.
+  - A client that disconnects stops its run at the next model or tool call (part-reviewer
+    findings 1 and 2).
+- **Replay mode answers only the 20 recorded questions, and only on the corpus they were
+  recorded on.** That is the 4-company seed with the hash embedder; the server refuses to
+  start on any other, because a recorded `[^n]` would point at a different passage. It is a
+  CI mode, not a product or demo mode.
 - **Embedder changes need two updates.** A new embedding model means re-embedding the corpus
   and rebuilding `bge_vectors.npz` (`scripts/build_seed_vectors.py`). The ONNX revision is
   pinned in `analyst.retrieval.embed.DEFAULT_REVISION`.

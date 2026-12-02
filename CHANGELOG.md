@@ -30,7 +30,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A Playwright smoke test (`web/e2e/smoke.spec.ts`). CI builds the image and runs the test
   against it in replay mode. npm entry in Dependabot.
 - `LLM_MODE=replay`: answers the recorded smoke-eval questions with no key.
-- ADR 0008. `scripts/mutation_check_part6.py` (16/16). README top section: demo GIF,
+- ADR 0008. `scripts/mutation_check_part6.py` (24/24). README top section: demo GIF,
   eval headline, architecture diagram, and "What I'd build next".
 
 ### Changed

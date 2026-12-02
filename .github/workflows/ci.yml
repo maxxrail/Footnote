@@ -138,7 +138,7 @@ jobs:
           --health-retries 10
     env:
       DB: postgresql+psycopg://analyst:analyst@localhost:5432/analyst
-      E2E_API_KEY: ci-e2e-key-0123456789
+      E2E_API_KEY: ci-e2e-key-0123456789 # gitleaks:allow (a fake key for the replay container)
     steps:
       - uses: actions/checkout@v7
 
@@ -147,12 +147,15 @@ jobs:
 
       - name: Load the seed corpus the replay was recorded on (hash embedder)
         run: |
-          docker run --rm --network host -e DATABASE_URL="$DB" analyst-agent:ci             sh -c "alembic upgrade head && python -m analyst.evals.seed --embedder hash"
+          docker run --rm --network host -e DATABASE_URL="$DB" analyst-agent:ci \
+            sh -c "alembic upgrade head && python -m analyst.evals.seed --embedder hash"
 
       - name: Container answers /health
         run: |
           # replay mode: recorded model answers, no key, no cost (ADR 0007)
-          docker run -d --name aa --network host -e DATABASE_URL="$DB"             -e LLM_MODE=replay -e API_KEYS="$E2E_API_KEY"             -e PRICES_PATH=analyst/evals/seed_corpus/prices.csv analyst-agent:ci
+          docker run -d --name aa --network host -e DATABASE_URL="$DB" \
+            -e LLM_MODE=replay -e API_KEYS="$E2E_API_KEY" \
+            -e PRICES_PATH=analyst/evals/seed_corpus/prices.csv analyst-agent:ci
           for i in $(seq 1 60); do
             if curl -fsS http://localhost:8000/health; then echo " healthy"; exit 0; fi
             sleep 1

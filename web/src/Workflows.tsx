@@ -65,16 +65,35 @@ export function Workflows({ llmMode }: { llmMode: string | undefined }) {
     get<WorkflowRun[]>('/workflows?limit=10').then(setRecent, () => {})
   }, [])
 
+  // Poll every 3 s (a long tearsheet must not use up the shared per-key request limit).
+  // A failed poll (429, a network blip) waits for Retry-After, or 10 s, and tries again,
+  // rather than leaving the run shown as "running" for good.
+  const [pollError, setPollError] = useState<string | null>(null)
+  const [tick, setTick] = useState(0)
   useEffect(() => {
     if (!current || current.status === 'succeeded' || current.status === 'failed') return
+    let cancelled = false
+    const delay = pollError ? 10_000 : 3_000
     const t = setTimeout(() => {
-      get<WorkflowRun>(`/workflows/${current.id}`).then((r) => {
-        setCurrent(r)
-        if (r.status === 'succeeded' || r.status === 'failed') get<WorkflowRun[]>('/workflows?limit=10').then(setRecent, () => {})
-      }, () => {})
-    }, 1000)
-    return () => clearTimeout(t)
-  }, [current])
+      get<WorkflowRun>(`/workflows/${current.id}`).then(
+        (r) => {
+          if (cancelled) return
+          setPollError(null)
+          setCurrent(r)
+          if (r.status === 'succeeded' || r.status === 'failed') get<WorkflowRun[]>('/workflows?limit=10').then(setRecent, () => {})
+        },
+        (e) => {
+          if (cancelled) return
+          setPollError(e instanceof ApiError ? e.message : String(e))
+          setTick((n) => n + 1) // schedule the next try
+        },
+      )
+    }, delay)
+    return () => {
+      cancelled = true
+      clearTimeout(t)
+    }
+  }, [current, pollError, tick])
 
   async function start() {
     setError(null)
@@ -149,6 +168,7 @@ export function Workflows({ llmMode }: { llmMode: string | undefined }) {
                   run {current.id} · {money(current.cost_usd)} · {duration(current.ms)}
                 </span>
               </div>
+              {pollError && busy && <p className="mt-2 text-[12px] text-amber-800">Status check failed ({pollError}); retrying…</p>}
               {current.summary && <p className="mt-2 text-[13px] text-slate-700">{current.summary}</p>}
               {current.files.length > 0 && (
                 <div className="mt-2">

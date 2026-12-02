@@ -113,7 +113,8 @@ export function setKey(k: string) {
 /** A key passed as ?key=... (a shared demo link) is stored, then removed from the URL. */
 export function adoptKeyFromUrl() {
   const url = new URL(window.location.href)
-  const k = url.searchParams.get('key')
+  // A key pasted unencoded into a link turns "+" into a space; keys never contain spaces.
+  const k = url.searchParams.get('key')?.trim().replaceAll(' ', '+')
   if (k) {
     setKey(k)
     url.searchParams.delete('key')

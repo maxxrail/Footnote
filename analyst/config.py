@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     web_dist: Path = Path("web/dist")  # the built UI, served at /
     eval_summary: Path = Path("evals/baseline/summary.json")
     log_json: bool = True
+    # Proxies whose X-Forwarded-For is trusted. Render's edge needs "*"; locally, only loopback.
+    forwarded_allow_ips: str = "127.0.0.1"
+    trace_retention_days: int = 30  # request traces older than this are deleted at startup
 
     @field_validator("database_url")
     @classmethod

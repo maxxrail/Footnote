@@ -76,6 +76,23 @@ def cost_usd(
     ) / MILLION
 
 
+def capped_cost_usd(
+    model: str, input_tokens: int, output_tokens: int, cache_write: int = 0, cache_read: int = 0
+) -> Decimal:
+    """The cost of one call; for a model with no known price, the cost at the highest price
+    of each kind in `PRICES`, so spend limits never count an unpriced call as free."""
+    known = cost_usd(model, input_tokens, output_tokens, cache_write, cache_read)
+    if known is not None:
+        return known
+    top = [max(p[i] for p in PRICES.values()) for i in range(4)]
+    return (
+        Decimal(input_tokens) * top[0]
+        + Decimal(output_tokens) * top[1]
+        + Decimal(cache_write) * top[2]
+        + Decimal(cache_read) * top[3]
+    ) / MILLION
+
+
 class LLMClient(Protocol):
     model: str
 

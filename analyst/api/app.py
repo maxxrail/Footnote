@@ -23,6 +23,7 @@ import contextvars
 import datetime as dt
 import json
 import logging
+import threading
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -31,11 +32,14 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import func, select, text
+from sqlalchemy import delete, func, select, text
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 import analyst
@@ -55,9 +59,10 @@ from analyst.db.models import (
     RequestTrace,
     WorkflowRun,
 )
-from analyst.llm.client import LLMClient
+from analyst.llm.client import LLMClient, capped_cost_usd
 from analyst.retrieval.citation import text_hash
 from analyst.workflows.base import Context, Workflow
+from analyst.workflows.base import Result as WorkflowResult
 from analyst.workflows.comps import Comps
 from analyst.workflows.earnings import Earnings
 from analyst.workflows.tearsheet import Tearsheet
@@ -68,6 +73,7 @@ WORKFLOWS: dict[str, type[Workflow]] = {w.name: w for w in (Comps, Tearsheet, Ea
 NEEDS_MODEL = {"tearsheet", "earnings"}
 CONTEXT_CHARS = 600  # text shown around a cited span
 UNTRACED = {"/health", "/config"}  # API routes not stored as traces (polled often)
+POLLED = {"/workflows/{run_id}"}  # GETs the UI polls; their traces would crowd out the rest
 
 
 # -- request ids, logs and traces -----------------------------------------------------------
@@ -118,7 +124,13 @@ class TraceMiddleware:
                     "key_id": state.get("key_id"),
                 },
             )
-            if isinstance(matched, APIRoute) and route not in UNTRACED:
+            polled = scope["method"] == "GET" and route in POLLED
+            if (
+                isinstance(matched, APIRoute)
+                and route not in UNTRACED
+                and status != 401
+                and not polled
+            ):
                 root = obs.Span(f"{scope['method']} {route}", 0, ms, {"status": status})
                 row = RequestTrace(
                     request_id=rid,
@@ -135,6 +147,10 @@ class TraceMiddleware:
                     log.exception("could not store the request trace")
             obs.tracer_var.reset(tr_token)
             obs.request_id_var.reset(rid_token)
+
+
+class ClientGone(Exception):
+    """Raised inside the agent run when its SSE client has disconnected."""
 
 
 # -- request and response bodies -------------------------------------------------------------
@@ -182,9 +198,11 @@ def create_app(services: Services) -> FastAPI:
         services.executor.shutdown(wait=False, cancel_futures=True)
 
     def _fail_interrupted_runs() -> None:
-        """Runs left queued or running by a restart will never finish."""
+        """Runs left queued or running by a restart will never finish; old traces go."""
         try:
             with services.session_factory() as s:
+                cutoff = dt.datetime.now(dt.UTC) - dt.timedelta(days=settings.trace_retention_days)
+                s.execute(delete(RequestTrace).where(RequestTrace.created_at < cutoff))
                 for row in s.scalars(
                     select(WorkflowRun).where(WorkflowRun.status.in_(["queued", "running"]))
                 ):
@@ -198,6 +216,36 @@ def create_app(services: Services) -> FastAPI:
     def store_trace(row: RequestTrace) -> None:
         with services.session_factory() as s:
             s.add(row)
+
+    def store_workflow_trace(rid: str, kid: str, wtype: str, result: WorkflowResult) -> None:
+        """A workflow runs after its POST has returned, so it gets its own trace (same
+        request id): a root span and one span per step, laid end to end."""
+        spans, t = [], 0
+        for st in result.steps:
+            attrs: dict[str, Any] = {"kind": st.kind}
+            if st.cost_usd is not None:
+                attrs["cost_usd"] = float(st.cost_usd)
+            if st.error:
+                attrs["error"] = st.error.splitlines()[-1][:200]
+            spans.append(obs.Span(f"step {st.name}", t, st.ms, attrs).as_dict())
+            t += st.ms
+        root = obs.Span(
+            f"workflow {wtype}", 0, t, {"run_id": result.run_id, "status": result.status}
+        )
+        try:
+            store_trace(
+                RequestTrace(
+                    request_id=rid,
+                    method="RUN",
+                    route=f"workflow {wtype}",
+                    status_code=200 if result.status == "succeeded" else 500,
+                    ms=t,
+                    api_key_id=kid,
+                    spans=[root.as_dict(), *spans],
+                )
+            )
+        except Exception:
+            log.exception("could not store the workflow trace")
 
     app.add_middleware(TraceMiddleware, store=store_trace)
 
@@ -239,14 +287,8 @@ def create_app(services: Services) -> FastAPI:
         return Decimal(asks or 0) + Decimal(flows or 0)
 
     def guard_model_call(kid: str) -> None:
-        """Before anything that calls the model: the hourly per-key cap and the daily $ cap."""
-        wait = model_calls.hit(kid)
-        if wait is not None:
-            raise HTTPException(
-                429,
-                f"Model-call limit reached ({settings.model_calls_per_hour} per hour).",
-                headers={"Retry-After": str(int(wait) + 1)},
-            )
+        """Before anything that calls the model: the daily $ cap, then the hourly per-key cap
+        (a call the cap refuses doesn't use up an hourly slot). Blocking: call it off the loop."""
         if services.real_model:
             spent = spent_today()
             if spent >= Decimal(str(settings.daily_spend_cap_usd)):
@@ -255,6 +297,13 @@ def create_app(services: Services) -> FastAPI:
                     f"Today's model spend cap (${settings.daily_spend_cap_usd:.2f}) is reached; "
                     "it resets at 00:00 UTC.",
                 )
+        wait = model_calls.hit(kid)
+        if wait is not None:
+            raise HTTPException(
+                429,
+                f"Model-call limit reached ({settings.model_calls_per_hour} per hour).",
+                headers={"Retry-After": str(int(wait) + 1)},
+            )
 
     def toolbox() -> ToolBox:
         return ToolBox(
@@ -322,16 +371,28 @@ def create_app(services: Services) -> FastAPI:
             llm: LLMClient = services.llm_for(question)
         except LLMUnavailable as exc:
             raise HTTPException(503, str(exc)) from exc
-        guard_model_call(kid)
+        await asyncio.to_thread(guard_model_call, kid)
         rid = obs.request_id_var.get() or ""
         tracer = obs.tracer_var.get()
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[tuple[str, Any] | None] = asyncio.Queue()
+        gone = threading.Event()  # the client disconnected: stop calling the model
+        spent = [Decimal(0)]  # running cost of the calls made, even if the run fails
 
         def put(item: tuple[str, Any] | None) -> None:
             loop.call_soon_threadsafe(queue.put_nowait, item)
 
         def on_event(e: LLMCall | Step) -> None:
+            if isinstance(e, LLMCall):
+                spent[0] += capped_cost_usd(
+                    e.model,
+                    e.input_tokens,
+                    e.output_tokens,
+                    e.cache_write_tokens,
+                    e.cache_read_tokens,
+                )
+            if gone.is_set():
+                raise ClientGone("the client disconnected")
             if tracer is not None:
                 end = tracer.now_ms()
                 if isinstance(e, Step):
@@ -354,12 +415,20 @@ def create_app(services: Services) -> FastAPI:
             t0 = time.perf_counter()
             answer: Answer | None = None
             error: str | None = None
+            status = "error"
             try:
                 answer = run_agent(question, llm, toolbox(), on_event=on_event)
+                status = _status(answer)
+            except ClientGone:
+                status, error = "cancelled", "the client disconnected; the run was stopped"
             except Exception as exc:
                 log.exception("ask failed")
                 error = f"{type(exc).__name__}: {exc}"
             ms = int((time.perf_counter() - t0) * 1000)
+            # The trace's own cost when every call had a price; else the running total, which
+            # prices unknown models at the highest known rates (so the cap still counts them).
+            known = answer.trace.usage.cost_usd if answer is not None else None
+            cost = known if known is not None else spent[0]
             run_id = None
             try:
                 with services.session_factory() as s:
@@ -367,10 +436,10 @@ def create_app(services: Services) -> FastAPI:
                         request_id=rid,
                         api_key_id=kid,
                         question=question,
-                        status="error" if answer is None else _status(answer),
+                        status=status,
                         answer=None if answer is None else answer.model_dump(mode="json"),
                         error=error,
-                        cost_usd=None if answer is None else answer.trace.usage.cost_usd,
+                        cost_usd=cost,
                         ms=ms,
                     )
                     s.add(row)
@@ -399,17 +468,23 @@ def create_app(services: Services) -> FastAPI:
         work_future = loop.run_in_executor(services.executor, ctx.run, work)
 
         async def stream() -> AsyncIterator[str]:
-            yield sse("start", {"request_id": rid, "question": question})
-            while True:
-                try:
-                    item = await asyncio.wait_for(queue.get(), timeout=15)
-                except TimeoutError:
-                    yield ": keep-alive\n\n"  # proxies drop idle streams
-                    continue
-                if item is None:
-                    break
-                yield sse(*item)
-            await work_future
+            done = False
+            try:
+                yield sse("start", {"request_id": rid, "question": question})
+                while True:
+                    try:
+                        item = await asyncio.wait_for(queue.get(), timeout=15)
+                    except TimeoutError:
+                        yield ": keep-alive\n\n"  # proxies drop idle streams
+                        continue
+                    if item is None:
+                        break
+                    yield sse(*item)
+                done = True
+                await work_future
+            finally:
+                if not done:  # cancelled: the client went away mid-run
+                    gone.set()
 
         return StreamingResponse(
             stream(),
@@ -491,7 +566,8 @@ def create_app(services: Services) -> FastAPI:
                 llm = services.workflow_llm()
             except LLMUnavailable as exc:
                 raise HTTPException(503, str(exc)) from exc
-            guard_model_call(kid)
+            guard_model_call(kid)  # a sync route: FastAPI runs it in a thread
+        rid = obs.request_id_var.get() or ""
         ctx = Context(
             session_factory=services.session_factory,
             prices=services.prices,
@@ -504,11 +580,12 @@ def create_app(services: Services) -> FastAPI:
         ctx.out_dir = settings.output_dir / f"run-{run_id}"
 
         def work() -> None:
-            with obs.span("workflow", type=wtype, run_id=run_id):
-                try:
-                    wf.run(inputs, ctx, run_id=run_id)
-                except Exception:
-                    log.exception("workflow crashed", extra={"run_id": run_id})
+            try:
+                result = wf.run(inputs, ctx, run_id=run_id)
+            except Exception:
+                log.exception("workflow crashed", extra={"run_id": run_id})
+                return
+            store_workflow_trace(rid, kid, wtype, result)
 
         services.executor.submit(contextvars.copy_context().run, work)
         return {"id": run_id, "status": "queued", "url": f"/workflows/{run_id}"}
@@ -720,12 +797,19 @@ def create_app(services: Services) -> FastAPI:
                 for r in rows
             ]
 
-    @app.exception_handler(HTTPException)
-    async def http_error(request: Request, exc: HTTPException) -> JSONResponse:
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
         return JSONResponse(
             {"detail": exc.detail, "request_id": obs.request_id_var.get()},
             status_code=exc.status_code,
             headers=exc.headers,
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(request: Request, exc: RequestValidationError) -> JSONResponse:
+        return JSONResponse(
+            {"detail": jsonable_encoder(exc.errors()), "request_id": obs.request_id_var.get()},
+            status_code=422,
         )
 
     # The built web UI (hash routes, so no path clashes with the API).

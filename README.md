@@ -75,7 +75,7 @@ flowchart LR
 3. **Agent**: tool-using LLM analyst; math only in tested Python; number post-check; honest refusals
 4. **Deliverables**: comps → Excel (live formulas), tearsheet PDF, earnings brief
 5. **Evals**: auto-generated golden set from XBRL ground truth, citation validity, ablations, CI gate
-6. **Product**: FastAPI + React UI with clickable citations, Docker, deployed demo, cost/latency tracing
+6. **Product**: FastAPI + React UI with clickable citations, Docker, a deploy blueprint, cost/latency tracing
 
 ## Building it with Claude Code
 Open this folder in Claude Code and paste the prompt at the bottom of
@@ -451,8 +451,9 @@ What each component buys:
   - a daily $ cap on model spend (`DAILY_SPEND_CAP_USD`), summed from the stored runs.
 - **Observability:**
   - every request gets an id (`X-Request-ID`) and one JSON log line;
-  - each request is stored as an OpenTelemetry-style trace in Postgres: a root span plus a
-    span per model call and tool call;
+  - each request is stored as an OpenTelemetry-style trace in Postgres: a root span, plus a
+    span per model call and tool call for `/ask`. A workflow run gets its own trace (same
+    request id) with a span per step;
   - the Admin page shows queries per day, p50/p95 latency, spend against the cap, the eval
     baseline, and a waterfall for any trace.
 - **Web UI** (`web/`, React + Vite + TypeScript + Tailwind), four views:
@@ -468,7 +469,7 @@ What each component buys:
   - on an empty database it migrates and loads the 4-company seed corpus in about 4 seconds,
     using pre-computed vectors.
 - **Deploy:** a Render Blueprint (`render.yaml`): a $7 web service and a $6 Postgres, about
-  $14/month before model spend. Steps, env vars and costs: [docs/DEPLOY.md](docs/DEPLOY.md).
+  $13/month before model spend. Steps, env vars and costs: [docs/DEPLOY.md](docs/DEPLOY.md).
 - **CI:** the Docker job builds the image, loads the seed corpus and starts it in replay mode
   (the recorded smoke-eval model responses: no key, no cost). A Playwright test then asks a
   question, checks the answer has citations, and opens one to see the verified, highlighted
@@ -478,7 +479,7 @@ What each component buys:
 
 **The app, from a fresh clone** (Docker Desktop running):
 ```powershell
-docker compose up --build            # http://localhost:8000
+docker compose up --build            # http://localhost:8000 (bound to this machine only)
 ```
 It loads AAPL, MSFT, NVDA and JPM from committed fixtures (no SEC calls). Comps, citations,
 history and admin work straight away. To ask questions or run the tearsheet and earnings

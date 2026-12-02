@@ -224,6 +224,12 @@ def model_embedder(model_name: str = DEFAULT_MODEL) -> Embedder:
     if installed("sentence_transformers"):
         return SentenceTransformerEmbedder(model_name)
     if installed("onnxruntime"):
+        if model_name != DEFAULT_MODEL:
+            # the ONNX path pins one model's file and revision
+            raise SystemExit(
+                f"chunks were embedded with {model_name!r}; the ONNX embedder only runs "
+                f"{DEFAULT_MODEL}. Install `--extra ml` or re-embed."
+            )
         return OnnxEmbedder(model_name)
     raise SystemExit("no embedding runtime: run `uv sync --extra ml` or `uv sync --extra serve`")
 

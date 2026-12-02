@@ -27,6 +27,14 @@ On first start the container:
 6. **Open** `https://<your-service>.onrender.com/?key=<that value>`. The UI stores the key in
    the browser and removes it from the address bar. This is the link to put in an application.
    The plain URL without `?key=` asks visitors for a key.
+   - A generated key can contain `+`. The UI accepts it pasted as-is: a `+` read back as a
+     space is turned back into `+`.
+   - Everyone with the link shares one key. They share its rate limits, and they see the
+     same History and Admin pages, including each other's questions.
+   - The key also appears in Render's request logs and in browser history for that first
+     visit.
+   - For separate people, put more keys in `API_KEYS` (comma-separated), one per link. They
+     still see one shared history.
 7. **Tell Claude Code the URL.** It runs the Playwright smoke test against it
    (`E2E_BASE_URL=... E2E_API_KEY=... npx playwright test` in `web/`) and puts the link in the
    README.
@@ -67,10 +75,12 @@ first searches will be slower; `basic-1gb` ($19/month) is the comfortable size f
 | `DAILY_SPEND_CAP_USD` | `5` (Render: `3`) | Once today's (UTC) model spend on asks and workflows reaches this, model calls get 429 until midnight UTC. |
 | `MODEL_CALLS_PER_HOUR` | `30` (Render: `20`) | Questions plus LLM workflows per key per hour. |
 | `RATE_LIMIT_PER_MINUTE` | `60` | All requests per key (or per IP without auth) per minute. |
-| `LLM_MODE` | `anthropic` | `replay` answers only the 20 recorded smoke-eval questions, with no key (CI and offline demos). |
+| `LLM_MODE` | `anthropic` | `replay` answers only the 20 recorded smoke-eval questions, with no key. It is for CI: the server refuses to start unless the DB is the hash-embedded 4-company seed the recording was made on. |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` (Render: `*`) | Proxies whose `X-Forwarded-For` is trusted for the client IP (used for per-IP limits when there are no keys). |
 | `PRICES_PATH` | `data/prices.csv` | Daily closes for market cap and EV. |
 | `LOG_JSON` | `true` | One JSON object per log line, with the request id. |
 | `SEC_USER_AGENT` | none | Needed only for a live EDGAR ingest. |
+| `TRACE_RETENTION_DAYS` | `30` | Request traces older than this are deleted at startup. |
 | `PORT` | `8000` | Set by Render. |
 
 ## Monthly cost
@@ -94,6 +104,8 @@ once, set `DAILY_SPEND_CAP_USD=0`, or rotate `API_KEYS` (Render > Environment > 
 - **Workflow files are ephemeral.** Render's disk is wiped on every deploy or restart. The run
   rows (status, cost, summary) stay in Postgres, but the downloads vanish. Attach a Render Disk
   at `/app/output` ($0.25/GB) if they need to last.
+- **Local compose binds to 127.0.0.1.** With no `API_KEYS` the API is open, and `.env` holds a
+  model key, so the app port is not exposed to the network.
 - **One instance.** Rate limits live in memory, per process (ADR 0008). Scaling out needs a
   shared store, such as Postgres or Redis.
 - **Interrupted runs:** a workflow still running when the service restarts is marked failed at

@@ -93,11 +93,9 @@ function FilingView({ c }: { c: FilingCitation }) {
       {res && (
         <>
           <div className="flex items-center gap-2">
-            {res.verified ? (
-              <Badge tone="green">✓ Exact text verified (sha256 matches)</Badge>
-            ) : (
-              <Badge tone="red">✗ Text does not match the citation</Badge>
-            )}
+            {res.verified === true && <Badge tone="green">✓ Exact text verified (sha256 matches)</Badge>}
+            {res.verified === false && <Badge tone="red">✗ Text does not match the citation</Badge>}
+            {res.verified === null && <Badge>Not hash-checked</Badge>}
           </div>
           <div data-testid="cited-passage" className="max-h-[55vh] overflow-y-auto rounded-md border border-slate-200 bg-slate-50 p-3 font-serif text-[14px] leading-relaxed whitespace-pre-wrap text-slate-600">
             {res.before && <span>…{res.before}</span>}
@@ -117,6 +115,7 @@ function FactView({ c }: { c: FactCitation }) {
   const [error, setError] = useState<ApiError | null>(null)
   useEffect(() => {
     setRes(null)
+    setError(null)
     get<ResolvedFact>(`/citations/resolve?fact_id=${c.fact_id}`).then(setRes, setError)
   }, [c])
   return (

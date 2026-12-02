@@ -1,9 +1,9 @@
 """Observability: request ids, structured JSON logs and OpenTelemetry-style spans.
 
 Each request gets an id (the client's `X-Request-ID` if it looks safe, else a new one),
-returned in the response header and attached to every log line. Code inside a request
-records spans with `span("name", **attributes)`; the middleware stores them with the
-request's root span in `request_traces`.
+returned in the response header and attached to every log line. Code inside a request adds
+spans to the request's `Tracer` (the agent's model and tool calls); the middleware stores
+them with the request's root span in `request_traces`.
 """
 
 from __future__ import annotations
@@ -14,8 +14,6 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -58,31 +56,8 @@ class Tracer:
     def add(self, name: str, start_ms: float, duration_ms: float, **attributes: Any) -> None:
         self.spans.append(Span(name, start_ms, duration_ms, attributes))
 
-    @contextmanager
-    def span(self, name: str, **attributes: Any) -> Iterator[dict[str, Any]]:
-        start = self.now_ms()
-        attrs = dict(attributes)
-        try:
-            yield attrs
-        except Exception as exc:
-            attrs["error"] = type(exc).__name__
-            raise
-        finally:
-            self.spans.append(Span(name, start, self.now_ms() - start, attrs))
-
 
 tracer_var: contextvars.ContextVar[Tracer | None] = contextvars.ContextVar("tracer", default=None)
-
-
-@contextmanager
-def span(name: str, **attributes: Any) -> Iterator[dict[str, Any]]:
-    """A span in the current request's trace (a no-op outside a request)."""
-    tracer = tracer_var.get()
-    if tracer is None:
-        yield dict(attributes)
-        return
-    with tracer.span(name, **attributes) as attrs:
-        yield attrs
 
 
 class JsonFormatter(logging.Formatter):

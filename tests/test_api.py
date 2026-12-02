@@ -16,21 +16,29 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import select
 
+from analyst.agent.loop import run as run_agent
+from analyst.agent.tools import ToolBox
 from analyst.api.app import create_app
 from analyst.api.obs import JsonFormatter, request_id_var
 from analyst.api.security import RateLimiter, key_id, match_key
-from analyst.api.services import LLMUnavailable, ReplayBook, Services
+from analyst.api.services import (
+    LLMUnavailable,
+    ReplayBook,
+    Services,
+    build_services,
+    check_replay_corpus,
+)
 from analyst.config import Settings
 from analyst.db.models import AskRun, RequestTrace, WorkflowRun
 from analyst.evals.datasets import DATASETS
-from analyst.llm.client import LLMClient
+from analyst.llm.client import LLMClient, capped_cost_usd
 from analyst.llm.fake import ScriptedLLM, tool_call
 from analyst.metrics.prices import CsvPriceProvider
 from analyst.retrieval import index as index_mod
 from analyst.retrieval.embed import HashEmbedder
 from tests.fin_corpus import UNIVERSE_CSV, SessionFactory, seed, seed_peer
 
-KEY = "test-key-0123456789"
+KEY = "test-key-0123456789"  # gitleaks:allow (a fake key for tests)
 HEAD = {"X-API-Key": KEY}
 REPO = Path(__file__).resolve().parents[1]
 
@@ -478,3 +486,137 @@ def test_replay_book_answers_only_recorded_questions() -> None:
     assert llm.model == "claude-sonnet-5-5"
     with pytest.raises(LLMUnavailable, match="example questions"):
         book.llm_for("What is the meaning of life?")
+
+
+# -- review fixes: spend accounting, cancellation, traces, replay guard --------------------
+
+
+def test_an_unpriced_model_still_counts_toward_the_spend_cap(
+    corpus: SessionFactory, tmp_path: Path
+) -> None:
+    def unpriced(q: str) -> LLMClient:
+        llm = answering_llm()
+        llm.model = "some-future-model"  # not in PRICES: the trace's cost is None
+        return llm
+
+    e = make_env(corpus, tmp_path, llm_for=unpriced)
+    answer = ask(e)[-1][1]
+    assert answer["trace"]["usage"]["cost_usd"] is None
+    with e.sf() as s:
+        run = s.get(AskRun, answer["run_id"])
+        assert run is not None
+        # 2 calls x (100 in, 20 out) at the highest known prices ($5 in, $25 out per M)
+        assert run.cost_usd == capped_cost_usd("x", 200, 40) == Decimal("0.002")
+
+
+def test_a_failed_run_still_records_what_it_spent(corpus: SessionFactory, tmp_path: Path) -> None:
+    def one_turn(q: str) -> LLMClient:
+        llm = ScriptedLLM(
+            [[tool_call("get_financials", ticker="CHIP", metrics=["revenue"], periods=1)]]
+        )
+        llm.model = "claude-sonnet-5-5"
+        return llm  # the second model call raises: the run fails after one paid call
+
+    e = make_env(corpus, tmp_path, llm_for=one_turn)
+    evs = events(e.client.post("/ask", json={"question": "boom?"}, headers=HEAD).text)
+    assert evs[-1][0] == "error"
+    with e.sf() as s:
+        run = s.get(AskRun, evs[-1][1]["run_id"])
+        assert run is not None and run.status == "error"
+        assert run.cost_usd == capped_cost_usd("claude-sonnet-5-5", 100, 20) > 0
+
+
+def test_on_event_can_stop_a_run(corpus: SessionFactory, tmp_path: Path) -> None:
+    class Stop(Exception):
+        pass
+
+    llm = answering_llm()
+    box = ToolBox(
+        session_factory=corpus,
+        prices=CsvPriceProvider(tmp_path / "none.csv"),
+        universe_path=tmp_path / "u.csv",
+        embedder=HashEmbedder(),
+    )
+    (tmp_path / "u.csv").write_text(UNIVERSE_CSV, encoding="utf-8")
+
+    def stop(e: object) -> None:
+        raise Stop
+
+    with pytest.raises(Stop):
+        run_agent("Why?", llm, box, on_event=stop)
+    assert len(llm.requests) == 1  # stopped after the first model call: no more spend
+
+
+def test_workflow_runs_get_their_own_trace(env: Env) -> None:
+    r = env.client.post(
+        "/workflows/comps", json={"ticker": "CHIP"}, headers={**HEAD, "X-Request-ID": "wf-trace-1"}
+    )
+    run_id = r.json()["id"]
+    wait_for(env, run_id)
+    deadline = time.monotonic() + 10
+    rows: list[RequestTrace] = []
+    while time.monotonic() < deadline and not rows:
+        with env.sf() as s:
+            rows = list(
+                s.scalars(
+                    select(RequestTrace).where(
+                        RequestTrace.request_id == "wf-trace-1", RequestTrace.method == "RUN"
+                    )
+                )
+            )
+        time.sleep(0.05)
+    (tr,) = rows
+    assert tr.route == "workflow comps" and tr.status_code == 200
+    assert tr.spans[0]["name"] == "workflow comps"
+    steps = tr.spans[1:]
+    assert len(steps) >= 2 and all(sp["name"].startswith("step ") for sp in steps)
+
+
+def test_401s_and_status_polls_are_not_stored_as_traces(env: Env) -> None:
+    env.client.get("/companies", headers={"X-Request-ID": "unauth-12345"})
+    run_id = env.client.post("/workflows/comps", json={"ticker": "CHIP"}, headers=HEAD).json()["id"]
+    env.client.get(f"/workflows/{run_id}", headers={**HEAD, "X-Request-ID": "poll-1234567"})
+    wait_for(env, run_id)
+    with env.sf() as s:
+        ids = set(s.scalars(select(RequestTrace.request_id)))
+    assert "unauth-12345" not in ids and "poll-1234567" not in ids
+
+
+def test_validation_errors_carry_the_request_id(env: Env) -> None:
+    r = env.client.post("/ask", json={}, headers={**HEAD, "X-Request-ID": "bad-body-123"})
+    assert r.status_code == 422 and r.json()["request_id"] == "bad-body-123"
+    nf = env.client.get("/no-such-route", headers={"X-Request-ID": "no-route-123"})
+    assert nf.status_code == 404 and nf.json()["request_id"] == "no-route-123"
+
+
+def test_startup_deletes_old_traces(corpus: SessionFactory, tmp_path: Path) -> None:
+    old = dt.datetime.now(dt.UTC) - dt.timedelta(days=31)
+    with corpus() as s:
+        s.add(RequestTrace(request_id="old-trace", method="GET", route="/x", status_code=200,
+                           ms=1, spans=[], created_at=old))  # fmt: skip
+        s.add(RequestTrace(request_id="new-trace", method="GET", route="/x", status_code=200,
+                           ms=1, spans=[]))  # fmt: skip
+    e = make_env(corpus, tmp_path)
+    with e.client, corpus() as s:
+        ids = set(s.scalars(select(RequestTrace.request_id)))
+    assert "old-trace" not in ids and "new-trace" in ids
+
+
+def test_replay_mode_over_http_refuses_unrecorded_questions(
+    corpus: SessionFactory, tmp_path: Path
+) -> None:
+    book = ReplayBook(REPO / "evals/recordings/smoke.json", DATASETS / "smoke.jsonl")
+    e = make_env(corpus, tmp_path, llm_for=book.llm_for, llm_mode="replay")
+    r = e.client.post("/ask", json={"question": "What is CHIP's revenue?"}, headers=HEAD)
+    assert r.status_code == 503 and "example questions" in r.json()["detail"]
+
+
+def test_replay_mode_refuses_a_corpus_it_was_not_recorded_on(corpus: SessionFactory) -> None:
+    with pytest.raises(SystemExit, match="LLM_MODE=replay needs the corpus"):
+        check_replay_corpus(corpus)  # CHIP/BANK/FAB, not the seed tickers
+
+
+def test_anthropic_mode_refuses_an_unpriced_model() -> None:
+    settings = Settings(_env_file=None, llm_mode="anthropic", anthropic_model="mystery-model")
+    with pytest.raises(SystemExit, match="has no price"):
+        build_services(settings)
