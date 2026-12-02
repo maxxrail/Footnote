@@ -164,9 +164,9 @@ def corpus_embedder(session_factory: Callable[..., Any]) -> Embedder:
         name = s.scalar(select(Chunk.embed_model).where(Chunk.embed_model.is_not(None)).limit(1))
     if name is None or name == HashEmbedder.name:
         return HashEmbedder()
-    from analyst.retrieval.embed import SentenceTransformerEmbedder
+    from analyst.retrieval.embed import model_embedder
 
-    return _LockedEmbedder(SentenceTransformerEmbedder(name))
+    return _LockedEmbedder(model_embedder(name))
 
 
 def _skip_reason(item: Item, loaded: set[str], universe: set[str]) -> str | None:

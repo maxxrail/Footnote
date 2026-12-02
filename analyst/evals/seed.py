@@ -10,9 +10,9 @@ code with an SEC client that reads only the fixtures (any network request fails)
 filings go through the same chunker as the indexer, then get embedded. Idempotent: a
 second run changes nothing.
 
-Embedder: the default `auto` uses the local BGE model if sentence-transformers is
-installed (`--extra ml`), else the hashing embedder. The runner uses whichever the
-stored chunks were embedded with.
+Embedder: the default `auto` uses the local BGE model if sentence-transformers
+(`--extra ml`) or onnxruntime (`--extra serve`) is installed, else the hashing embedder.
+The runner uses whichever the stored chunks were embedded with.
 """
 
 from __future__ import annotations
@@ -37,7 +37,13 @@ from analyst.db.models import Filing, FilingText
 from analyst.db.session import session_scope
 from analyst.edgar import ingest
 from analyst.edgar.client import SecClient, TokenBucket
-from analyst.retrieval.embed import Embedder, HashEmbedder, embed_pending
+from analyst.retrieval.embed import (
+    Embedder,
+    HashEmbedder,
+    embed_pending,
+    installed,
+    model_embedder,
+)
 from analyst.retrieval.index import store_parsed
 from analyst.retrieval.parse import ParsedFiling, Section
 
@@ -94,16 +100,12 @@ class SeedReport:
 def pick_embedder(name: str) -> Embedder:
     if name == "hash":
         return HashEmbedder()
-    try:
-        import sentence_transformers  # noqa: F401
-    except ImportError:
+    if not (installed("sentence_transformers") or installed("onnxruntime")):
         if name == "bge":
-            raise SystemExit("--embedder bge needs `uv sync --extra ml`") from None
-        log.warning("sentence-transformers not installed: using the hashing embedder")
+            raise SystemExit("--embedder bge needs `uv sync --extra ml` or `--extra serve`")
+        log.warning("no embedding runtime installed: using the hashing embedder")
         return HashEmbedder()
-    from analyst.retrieval.embed import SentenceTransformerEmbedder
-
-    return SentenceTransformerEmbedder()
+    return model_embedder()
 
 
 def seed(
