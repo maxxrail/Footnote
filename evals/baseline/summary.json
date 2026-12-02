@@ -1,0 +1,42 @@
+{
+ "datasets": [
+  "all"
+ ],
+ "dataset_version": "2026-12-01.1",
+ "ablation": "none",
+ "corpus": "full",
+ "model": "claude-sonnet-5-5",
+ "items": 224,
+ "graded": 223,
+ "skipped": 0,
+ "errors": 1,
+ "accuracy": 0.8789,
+ "numeric_accuracy": 1.0,
+ "numeric_by_template": {
+  "ev_to_revenue": 1.0,
+  "fy_eps": 1.0,
+  "fy_net_income": 1.0,
+  "fy_revenue": 1.0,
+  "operating_margin": 1.0,
+  "q_revenue": 1.0,
+  "revenue_cagr": 1.0,
+  "revenue_growth": 1.0
+ },
+ "qualitative_pass": 0.069,
+ "qualitative_scores": {
+  "correct": 4.59,
+  "complete": 4.72,
+  "grounded": 3.48
+ },
+ "section_hit": 1.0,
+ "refusal_accuracy": 1.0,
+ "refusal_precision": 1.0,
+ "refusal_recall": 1.0,
+ "citation_valid": 0.8702,
+ "citations_resolve": 1.0,
+ "latency_p50_s": 3.63,
+ "latency_p95_s": 13.58,
+ "cost_total_usd": "3.1220",
+ "cost_per_query_usd": "0.0140",
+ "regraded_from": "evals\\results\\20261201-172025-all-none"
+}

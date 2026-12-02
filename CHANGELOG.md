@@ -5,6 +5,57 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-01: Part 5, evals
+
+### Added
+- Eval datasets `2026-12-01.1` (`analyst/evals/datasets/`):
+  - 179 numeric items generated from XBRL by `build_gold.py`, with expected values from
+    `analyst.metrics`;
+  - 30 hand-written qualitative items with expected sections and key points;
+  - 15 should-refuse items;
+  - a 20-item smoke set on the seed corpus.
+- Graders (`analyst/evals/graders.py`): `numeric_match`, `citation_valid` (number support first,
+  then the judge), `refusal_correct`, and an LLM judge (correct / complete / grounded) with
+  structured output.
+- Runner (`python -m analyst.evals.run`):
+  - concurrency and a hard `--budget` cap covering agent and judge;
+  - `--gate`, `--markdown`, `--out`, `--model`;
+  - `--ablation no-search | no-postcheck | vector-only`;
+  - `--record` / `--replay`;
+  - it stops on account-level API errors.
+- Eval seed corpus (AAPL, MSFT, NVDA, JPM) and `python -m analyst.evals.seed`: offline and
+  idempotent.
+- CI smoke eval: replays `evals/recordings/smoke.json` on the seed corpus and is gated on
+  `evals/baseline/thresholds.json` (ADR 0007). `evals.yml` runs the full eval manually.
+- Human-label sheet and judge agreement (`python -m analyst.evals.human_labels`).
+- `scripts/ablation_table.py` and `evals/baseline/ablation_ids.txt` (the 60-item ablation subset).
+- Baseline: `evals/baseline/summary.md`, 87.9% overall on the full corpus (strict pass rule).
+  README "Part 5" section with results, ablations and three failures.
+- `--regrade <run dir>`: re-applies the current graders to a saved run with no model calls.
+  Results now store citation objects for this.
+- Replay fingerprint: recordings store `agent_sha256` (system prompt + tool definitions), and
+  replay raises `ReplayMismatch` on any change.
+- `analyst/evals/seed_corpus/prices.csv`: the seed corpus pins its own prices.
+
+### Changed
+- An item passes only if its citations are valid too: numeric, qualitative, and refusals that
+  state a figure (part-reviewer finding). The baseline went from 92.4% to 87.9%, and qualitative
+  pass from 41.4% to 6.9%.
+- `evals.yml` reports but doesn't gate (live runs are stochastic). Its dead PR-comment step and
+  `pull-requests: write` permission are removed.
+- `ci.yml` runs on every push, not only on main.
+
+### Fixed
+- Graders:
+  - list numbering ("1.") was checked as a number;
+  - a span headed "(In millions)" didn't support "$51,574 million";
+  - "$6" matched 6.42 through rounding (money now needs 2+ significant digits);
+  - "net loss of $2.0B" matched a positive expected value.
+- Qualitative gold `qual-15-ORCL`: "total revenues grew 8% to $44.5B" was the cloud-and-license
+  subtotal. Dataset bumped from `2026-11-24.1`.
+- The judge retries once on malformed structured output, and charges the lost attempt to the
+  budget at an upper bound.
+
 ## [0.4.0] - 2026-11-24: Part 4, banker deliverables
 
 ### Added

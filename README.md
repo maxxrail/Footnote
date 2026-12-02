@@ -6,7 +6,7 @@ specific SEC filing passage or XBRL fact. It also runs banker workflows end to e
 comps to a formula-driven Excel sheet, one-page tearsheets, and earnings briefs. A real eval
 harness measures how accurate it is.
 
-> Status: Part 4 of 6 in review (v0.4.0: data layer, filing search, the cited analyst agent, and banker deliverables). See [PROGRESS.md](PROGRESS.md).
+> Status: Part 5 of 6 in review (v0.5.0: data layer, filing search, the cited analyst agent, banker deliverables, and evals). See [PROGRESS.md](PROGRESS.md).
 
 ## What's inside (built in 6 parts)
 1. **Data layer**: SEC EDGAR + XBRL ingestion into Postgres, normalized and traceable
@@ -235,6 +235,144 @@ _[Screenshot: the Comps sheet in Excel goes here once it's opened by hand.]_
 - **Risk factors:** a paragraph diff of the 10-Q's Item 1A against the prior 10-K's. If nothing
   is new, the brief cites the 10-Q's own "no material changes" line and makes no model call.
   Otherwise the agent summarizes the new paragraphs.
+
+## Part 5: Evals, and results
+
+The eval set is dataset `2026-12-01.1` in `analyst/evals/datasets/`:
+- **179 numeric items** generated from XBRL by `build_gold.py`. The expected value comes from
+  `analyst.metrics`, never from a model. Templates: FY revenue, net income, diluted EPS, quarterly
+  revenue, revenue growth, 3-year CAGR, operating margin, EV/Revenue.
+- **30 qualitative items**, hand-written, each with the expected filing section and its key points.
+- **15 items that should be refused.**
+
+The graders are in `analyst/evals/graders.py`:
+- **numeric_match:** the headline number must be within 0.5%, or match at its written rounding
+  (money needs at least 2 significant digits for that, so "$6" is not an answer for 6.42), with
+  the right sign. "Net loss of $2.0B" fails a positive expected value.
+- **citation_valid:** every citation must resolve and support its sentence. It checks numbers
+  first and falls back to the judge's list of unsupported sentences.
+- **refusal_correct:** the answer is a refusal if and only if it should be.
+- **LLM judge:** scores correct, complete and grounded from 1 to 5 against the gold key points.
+
+**An item passes only if its citations are valid too.** That covers numeric and qualitative
+answers, and refusals that state a figure. This follows the project's hard rule that an uncited
+claim is a bug.
+
+The runner is `uv run python -m analyst.evals.run --dataset all --concurrency 4`.
+`--regrade <run dir>` re-applies the current graders to a saved run with no model calls.
+
+### Results
+
+Live run on the full 25-company corpus with `claude-sonnet-5-5` (agent and judge), 2026-12-01.
+The full summary is in [`evals/baseline/summary.md`](evals/baseline/summary.md).
+
+| Metric | Value |
+|---|---|
+| **Overall accuracy** (223 graded, 1 judge error) | **87.9%** |
+| Numeric accuracy: right and cited (179 items) | 100.0% |
+| Refusals: refused when it should, with any figures cited (15 items) | 100.0% |
+| Refusal precision / recall | 100.0% / 100.0% |
+| **Qualitative pass: judge correct and grounded ≥ 4, and citations valid** (29) | **6.9%** (2/29) |
+| Qualitative pass on the judge alone, before the citation check | 41.4% (12/29) |
+| Judge means: correct / complete / grounded (1-5) | 4.59 / 4.72 / 3.48 |
+| Expected section cited (qualitative) | 100.0% |
+| Citation valid (answers whose citations all resolve and support them) | 87.0% |
+| Citations that resolve | 100.0% |
+| Latency p50 / p95 | 3.63 s / 13.58 s |
+| Cost per query / total | $0.014 / $3.12 |
+
+How to read these numbers:
+- **Numeric 100% is easy mode.** Each numeric question maps straight onto a tool that reads the
+  same XBRL the gold came from, so it tests the pipeline (resolve company, pick the period, call
+  the metric, restate it) rather than reasoning. EV/Revenue gold even comes from the same tool
+  path the agent calls. I spot-checked 10 answers by hand, across 7 of the 8 templates, and the
+  grading was right in every case. The grader itself is mutation-checked.
+- **Qualitative is where the work is.** 27 of 29 qualitative answers fail the strict bar. In 26 of
+  those 27 the facts were right (judge correct ≥ 4). They fail because some sentences are uncited,
+  or are cited to a passage that doesn't support them. See the failures below.
+- **The first version of this table said 92.4%.** It passed qualitative answers on the judge's
+  scores alone, even when `citation_valid` failed; the part-reviewer caught it. The same answers
+  were regraded offline under the stricter rule.
+- **The grader is conservative in two places.** Two blind spots were fixed after this run:
+  - list numbering ("1.") was checked as a number;
+  - a "(In millions)" table didn't support "$51,574 million".
+
+  The run predates storing citation objects, so those fixes couldn't be re-applied to it.
+  Citation validity here is a slight underestimate.
+
+### Ablations
+
+Each component was switched off on a fixed, stratified 60-item subset
+(`evals/baseline/ablation_ids.txt`):
+- 4 numeric items per template, 16 qualitative and 12 refusal items;
+- 26 tickers.
+
+The "none" row is the baseline run restricted to the same 60 ids. All four runs were regraded
+under the strict pass rule. Regenerate the table with `scripts/ablation_table.py`.
+
+| Ablation | Overall | Numeric | Qualitative pass | Judge-only pass | Expected section cited | Refusal recall | Refusal precision | Citation valid | p50 latency | $/query |
+|---|---|---|---|---|---|---|---|---|---|---|
+| none (full system) | 75.0% | 100.0% | 6.2% | 43.8% | 100.0% | 100.0% | 100.0% | 68.8% | 3.99 s | $0.0188 |
+| no filing search | 73.3% | 100.0% | 0.0% | 0.0% | 0.0% | 100.0% | 44.4% | 97.0% | 3.59 s | $0.0081 |
+| no number post-check | 63.3% | 81.2% | 0.0% | 37.5% | 100.0% | 100.0% | 100.0% | 54.2% | 3.49 s | $0.0146 |
+| vector-only retrieval | 73.3% | 100.0% | 0.0% | 50.0% | 93.8% | 100.0% | 100.0% | 66.7% | 3.99 s | $0.0193 |
+
+What each component buys:
+- **The number post-check is what keeps numbers cited.** Without it, numeric accuracy falls from
+  100% to 81.2%. The numbers were still right, but 6 of 32 headlines ended up in a sentence with
+  no marker ("Apple's operating margin for fiscal 2026 was 33.0%." with the `[^1]` one sentence
+  later). Citation validity falls 14.6 points (68.8% → 54.2%).
+- **Filing search is what makes qualitative questions answerable at all.** Without it, the agent
+  refuses 15 of 16 qualitative questions instead of guessing. "Refuse rather than guess" holds,
+  but refusal precision falls to 44%. Citation validity reads 97% only because refused answers
+  are left out of that metric. The 33 answered items are mostly numeric, and for those only the
+  headline number is checked.
+- **Hybrid vs vector-only retrieval: no measurable difference here.** Vector-only got one more
+  judge-only pass and missed one expected section. With 16 qualitative items, one item is
+  6.25 points, so the difference is noise. This matches Part 2, where hybrid and vector tied on the
+  held-out queries.
+
+### Three failures, and what I'd do about them
+
+1. **Uncited sentences.** Every qualitative failure has the judge flagging factual sentences
+   without a citation marker, or cited to a passage that doesn't support them. Usually it's an
+   opening summary, or a bulleted list under a cited lead-in. In TXN's strategy answer, the four competitive advantages are bullets whose source is
+   the passage cited one line above. The facts are right, but grounded is capped at 3. The
+   post-check only enforces markers on sentences with numbers (Part 3 decision).
+   *Fix:* extend the post-check to every factual sentence and bullet, keeping the existing
+   one-turn repair, and let a list inherit its lead-in's citation explicitly. The 20 human labels
+   will show how much of this is the judge being stricter than a person would be.
+2. **False "it isn't in the excerpt" claims.** Intel's R&D/MG&A answer says the MG&A passage
+   "was cut off" and may not mention an offset, but the cited passage states it: "$118 million of
+   higher incentive-based cash compensation". TXN's answer says the strategy's second element
+   isn't shown, but the passage shows it ("discipline in allocating capital"). These are
+   uncited meta-comments that contradict the evidence.
+   *Fix:* forbid retrieval commentary in the system prompt. Before the agent can claim something
+   is absent, it must fetch the neighbouring chunks of the cited section (a `read_section` tool).
+   Add a post-check rule that flags absence claims without a follow-up search.
+3. **The eval itself was wrong once.** The first full run failed Oracle's revenue-by-offering
+   answer because the hand-written gold said "total revenues grew 8% to about $44.5 billion".
+   That is the cloud-and-license subtotal. Total revenue was $52.96B (XBRL), which is what the
+   agent said. The key point was fixed and the dataset bumped to `2026-12-01.1` before the
+   baseline run. Separately, one judge response (PNC) came back as malformed JSON, so the judge
+   now retries once.
+   *Fix:* check every number in a hand-written key point against XBRL when the dataset is built,
+   the same way the numeric gold is generated.
+
+### CI
+
+- **Every push:** ruff, mypy, migrations and pytest.
+- **Smoke eval:** 20 items on the 4-company seed corpus, replaying recorded model responses
+  (`evals/recordings/smoke.json`), so it needs no API key.
+- **Gate:** the build fails if any smoke metric drops below `evals/baseline/thresholds.json`
+  (`smoke@seed`: 90% overall, 100% numeric).
+- **What replay protects:**
+  - the recording stores a fingerprint of the agent's system prompt and tool definitions, so a
+    prompt-only change fails replay loudly instead of passing unchanged;
+  - the seed corpus pins its own prices, so refreshing `data/prices.csv` can't break CI.
+- **Full eval:** `.github/workflows/evals.yml` runs it manually, with a key and a `--budget` cap.
+  It reports scores and fails only if the run itself fails. It isn't gated, because a live run is
+  stochastic and the thresholds are exact replay values.
 
 ## Quick start (fills in as parts land)
 ```powershell
