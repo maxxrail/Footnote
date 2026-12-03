@@ -6,8 +6,6 @@ specific SEC filing passage or XBRL fact. Click a footnote and you see the exact
 highlighted, with a link to the filing on sec.gov. It also runs banker workflows end to end:
 public comps to a formula-driven Excel sheet, one-page tearsheets, and earnings briefs.
 
-![Ask a question, watch the agent work, open a cited passage](docs/img/demo.gif)
-
 **Try it:** _the deployed link goes here once it is live (see [docs/DEPLOY.md](docs/DEPLOY.md))._
 The demo needs an access key, because it calls a paid model; ask me for a link with one.
 Or run it locally in one command: `docker compose up` (see [Quick start](#quick-start)).

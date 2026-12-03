@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Removed
+- The README demo GIF (`docs/img/demo.gif`), its recording script (`web/scripts/record_demo.mjs`),
+  and the GIF requirement in the Part 6 spec.
+
 ## [0.6.0] - 2026-12-02: Part 6, ship it
 
 ### Added

@@ -13,6 +13,7 @@
 
 ## Decisions
 <!-- Claude Code: record judgment calls here, one line each, with the part number. -->
+- 2026-12-03: Maxx dropped the demo GIF. Removed `docs/img/demo.gif`, `web/scripts/record_demo.mjs`, the GIF requirement in `docs/parts/PART-6.md` (item 7), and the large-file hook exemption.
 - P1: ADR 0001: cache SEC responses forever (`--refresh` to re-fetch JSON); upserts write only changed rows.
 - P1: ADR 0002: per-period candidate fallback for canonical concepts (439 vs 280 FY revenue points).
 - P1: `docker compose` maps Postgres to host port **5433** (`POSTGRES_HOST_PORT`), because 5432 is taken on Maxx's machine. CI still uses its own 5432 service.
@@ -95,7 +96,7 @@
 - P6: Workflow runs are created first (`Workflow.start`) so `POST /workflows/{type}` can return the id at once; the run executes in a thread pool. Runs left queued or running by a restart are marked failed at startup.
 - P6: The daily spend cap applies only when `LLM_MODE=anthropic`; replay costs nothing (its recorded costs still show, labelled).
 - P6: `postgres://` / `postgresql://` URLs (Render, Heroku) are rewritten to `postgresql+psycopg://`, because only psycopg 3 is installed.
-- P6: The seed's BGE vectors are float16 (0.78 MB) to stay under the repo's 1 MB file hook; top 10 results were identical to float32 on 10 of 10 queries. The demo GIF (2.4 MB) is the one file exempted from the hook, by exact path.
+- P6: The seed's BGE vectors are float16 (0.78 MB) to stay under the repo's 1 MB file hook; top 10 results were identical to float32 on 10 of 10 queries.
 - P6: Answers are markdown (bold, tables, bullets). The UI renders a small subset itself, as React text nodes (no HTML injection), with `[^n]` markers as buttons.
 - P6: The `.env.example` file can't be read or edited from this session; the new variable names are listed in docs/DEPLOY.md (see Notes for Maxx).
 
@@ -819,7 +820,6 @@ as caught. The string was fixed and the full run repeated.
 
 **Check 4: README polished top to bottom; PROGRESS shows all 6 parts. PARTLY DONE.**
 The README now opens with, in order:
-- the demo GIF (a live run recorded with Playwright, `docs/img/demo.gif`);
 - the "Try it" line, waiting on check 2;
 - the eval headline table;
 - a Mermaid architecture diagram;

@@ -26,7 +26,7 @@ two minutes.
    Document env vars and a monthly cost estimate. Guard spend: daily $ cap env var.
 6. **CI**: the `docker` job in `.github/workflows/ci.yml` turns on once the Dockerfile
    exists; make it pass. Add an `npm` entry for `/web` to `.github/dependabot.yml`.
-7. **Demo assets**: README top section with a 60-second GIF, a "Try it" link, the eval
+7. **Demo assets**: README top section with a "Try it" link, the eval
    headline numbers, architecture diagram, and "What I'd build next at Rogo" (e.g. CRM
    connectors, Excel add-in, transcript ingestion, private-company data).
 
