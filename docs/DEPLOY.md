@@ -112,13 +112,3 @@ once, set `DAILY_SPEND_CAP_USD=0`, or rotate `API_KEYS` (Render > Environment > 
   the next start.
 - **Logs:** Render > `footnote` > Logs. Each line is JSON; filter by `request_id` to follow one
   request. The same id is on the response (`X-Request-ID`) and in the Admin page's traces.
-
-## Demo GIF
-
-The README GIF is a Playwright recording of one live question (about $0.04), converted with
-ffmpeg:
-
-```powershell
-cd web; node scripts/record_demo.mjs http://localhost:8000 ..\output\video "What was Microsoft's revenue growth in its latest fiscal year, and what does the MD&A say drove it?"
-ffmpeg -i ..\output\video\<file>.webm -vf "setpts=PTS/1.4,fps=5,scale=800:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=48:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle" ..\docs\img\demo.gif
-```

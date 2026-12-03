@@ -6,13 +6,142 @@ specific SEC filing passage or XBRL fact. Click a footnote and you see the exact
 highlighted, with a link to the filing on sec.gov. It also runs banker workflows end to end:
 public comps to a formula-driven Excel sheet, one-page tearsheets, and earnings briefs.
 
-![Ask a question, watch the agent work, open a cited passage](docs/img/demo.gif)
-
 **Try it:** _the deployed link goes here once it is live (see [docs/DEPLOY.md](docs/DEPLOY.md))._
 The demo needs an access key, because it calls a paid model; ask me for a link with one.
-Or run it locally in one command: `docker compose up` (see [Quick start](#quick-start)).
+Or run it locally in one command: `docker compose up` (step by step: [How to use it](#how-to-use-it)).
 
 > Status: all 6 parts built (v0.6.0). See [PROGRESS.md](PROGRESS.md).
+
+## How to use it
+
+You can run it two ways. **A** is one command with Docker and four companies. **B** is the
+full developer setup with all 25 companies. Start with A.
+
+### A. Run the app with Docker (about 5 minutes)
+
+**What you need:**
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/), installed and running.
+- [Git](https://git-scm.com/downloads), or GitHub Desktop.
+- An [Anthropic API key](https://console.anthropic.com/), only for asking questions and running the
+  tearsheet and earnings brief. Comps, citations, History and Admin work without one.
+
+**1. Get the code.**
+```powershell
+git clone https://github.com/maxxrail/Footnote.git
+cd Footnote
+```
+
+**2. (Optional) Add your model key.** Create a file named `.env` in the `Footnote` folder with
+this line:
+```
+ANTHROPIC_API_KEY=sk-ant-...
+```
+`.env` is gitignored, so the key never gets committed. Without it, skip to step 3: everything
+except asking questions and the tearsheet and earnings brief still works.
+
+**3. Start it.**
+```powershell
+docker compose up --build
+```
+The first build takes a few minutes. On first start it creates the database and loads four
+companies (Apple, Microsoft, NVIDIA, JPMorgan) from files in the repo, with no SEC calls. It is
+ready when the log stops scrolling and <http://localhost:8000> loads (about a minute after the build).
+
+**4. Open the app** at <http://localhost:8000>. It is only reachable from your own computer.
+No access key is needed locally. On the deployed demo a box asks for one; paste the key you
+were given, or open a link with `?key=...` at the end.
+
+**5. Ask a question** (the **Ask** tab):
+1. Type a question about a covered company, or click one of the example questions. For
+   instance: *"How did NVIDIA's operating margin trend over the last three fiscal years, and
+   why?"*
+2. Press Enter. The steps appear while the agent works: each search, each XBRL lookup and each
+   calculation. An answer usually takes 3 to 15 seconds and about $0.01 to $0.05.
+3. Read the answer. Every number and claim has a footnote marker like `[1]`.
+4. Click a footnote. The side panel shows its source:
+   - a **filing passage**, highlighted in its surrounding text, with a check that the text still
+     matches and a link to the filing on sec.gov;
+   - or an **XBRL fact** (concept, period, unit, accession number);
+   - or a **computation** (for example growth or a margin), with the facts it was computed from.
+5. Questions about companies or data that aren't loaded get a refusal that explains what's
+   missing, never a guess.
+
+**6. Make a banker deliverable** (the **Workflows** tab):
+1. Pick a workflow:
+   - **Comps:** an Excel workbook of trading multiples with live formulas. Free, no model.
+   - **Tearsheet:** a one-page PDF (plus Markdown and a chart). About $0.04.
+   - **Earnings brief:** the latest quarter against the same quarter last year, in Markdown.
+     About $0.05.
+2. Pick a company. For comps you can also type peers, comma-separated (for example
+   `ORCL,CRM,ADBE`). Leave it empty to use the company's default peer group.
+3. Click **Run**. The status updates on its own. When it says *succeeded*, click each file to
+   download it.
+
+Finished examples are in [`examples/`](examples/) if you want to see the outputs first.
+
+**7. See past runs and usage.**
+- **History:** every question and workflow, with its cost and latency. Click a question to
+  reopen its answer.
+- **Admin:** questions per day, p50/p95 latency, spend against the daily cap, the eval
+  baseline, and a step-by-step timeline (trace) of any request.
+
+**8. Stop it.** Press `Ctrl+C` in the terminal, or run `docker compose down`. Your data stays
+for next time. To start fresh, run `docker compose down -v`, which also deletes the database
+and generated files.
+
+**If something goes wrong:**
+| Problem | Fix |
+|---|---|
+| `port is already allocated` on 8000 or 5433 | Something else uses the port. Set another one, e.g. `$env:APP_HOST_PORT=8001; docker compose up` (or `POSTGRES_HOST_PORT` for the database), then open that port. |
+| Asking a question fails with a model or key error | Check `ANTHROPIC_API_KEY` in `.env`, then run `docker compose up -d app` to restart with it. |
+| "Today's model spend cap … is reached" | Locally the cap is $2/day. Raise it with `DAILY_SPEND_CAP_USD=5` in `.env`, then restart the app. |
+| Changes after a `git pull` don't show up | Rebuild: `docker compose up --build`. |
+
+### B. Full developer setup (all 25 companies)
+
+The first SEC download takes about 6 minutes and embedding about 30 minutes; after that,
+re-runs are cached. You also need [uv](https://docs.astral.sh/uv/) and
+[Node.js 22](https://nodejs.org/).
+
+1. Copy the settings file and fill it in:
+   ```powershell
+   copy .env.example .env
+   ```
+   In `.env`, set `SEC_USER_AGENT="Your Name you@example.com"` (the SEC requires a name and
+   email) and `ANTHROPIC_API_KEY`.
+2. Start the database (Postgres on port 5433) and install everything:
+   ```powershell
+   docker compose up -d db
+   uv sync --extra dev --extra ml
+   uv run alembic upgrade head
+   ```
+3. Load the companies in [`data/universe.csv`](data/universe.csv) from SEC EDGAR, then index the
+   filings for search:
+   ```powershell
+   uv run python -m analyst.edgar.ingest --universe data/universe.csv
+   uv run python -m analyst.retrieval.index
+   ```
+4. Build the web UI and start the app on <http://localhost:8000>:
+   ```powershell
+   cd web; npm ci; npm run build; cd ..
+   uv run python -m analyst.api
+   ```
+   For UI work, run `cd web; npm run dev` for hot reload on <http://localhost:5173>. It forwards
+   API calls to port 8000.
+5. Or skip the UI and use the command line:
+   ```powershell
+   uv run python -m analyst.agent.ask "What was Microsoft's revenue growth last fiscal year?"
+   uv run python -m analyst.workflows run comps --ticker MSFT --peers ORCL,CRM,ADBE
+   uv run python -m analyst.workflows run tearsheet --ticker NVDA
+   uv run python -m analyst.edgar.show AAPL revenue       # a company's figures, with sources
+   ```
+   Workflow outputs go to `output/`.
+6. Run the checks (offline: no network, no model calls):
+   ```powershell
+   uv run ruff check . ; uv run mypy ; uv run pytest -rs
+   ```
+
+To deploy your own copy online, see [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## Eval results (live, 224 items, 25 companies)
 
@@ -474,26 +603,3 @@ What each component buys:
   (the recorded smoke-eval model responses: no key, no cost). A Playwright test then asks a
   question, checks the answer has citations, and opens one to see the verified, highlighted
   passage.
-
-## Quick start
-
-**The app, from a fresh clone** (Docker Desktop running):
-```powershell
-docker compose up --build            # http://localhost:8000 (bound to this machine only)
-```
-It loads AAPL, MSFT, NVDA and JPM from committed fixtures (no SEC calls). Comps, citations,
-history and admin work straight away. To ask questions or run the tearsheet and earnings
-brief, put `ANTHROPIC_API_KEY=...` in `.env` and run `docker compose up -d app` again.
-
-**Development** (all 25 companies; the first ingest takes ~6 min, embedding ~30 min):
-```powershell
-copy .env.example .env               # add SEC_USER_AGENT and ANTHROPIC_API_KEY
-docker compose up -d db
-uv sync --extra dev --extra ml
-uv run alembic upgrade head
-uv run python -m analyst.edgar.ingest --universe data/universe.csv
-uv run python -m analyst.retrieval.index
-cd web; npm ci; npm run build; cd ..
-uv run python -m analyst.api         # API + UI on http://localhost:8000
-```
-For UI work, `cd web; npm run dev` serves it with hot reload on :5173 and proxies the API.
