@@ -1,6 +1,6 @@
 # Progress
 
-**Current part:** 6 (in review; the deploy needs Maxx). Next: none, all 6 built
+**Current part:** none. All 6 parts done; deployed at https://footnote-vau6.onrender.com
 
 | Part | Name | Status |
 |------|------|--------|
@@ -9,7 +9,7 @@
 | 3 | The analyst agent (tools, deterministic math, cited answers) | done (v0.3.0) |
 | 4 | Banker deliverables (comps → Excel, tearsheet, earnings brief) | done (v0.4.0); check 3 recalculated in LibreOffice, not Excel |
 | 5 | Evals (golden set, numeric + citation graders, CI gate) | done (v0.5.0); 20 human labels pending (Maxx) |
-| 6 | Ship it (API, web UI, Docker, deploy, observability, demo) | in review (v0.6.0); check 2 (deployed URL) waits on Maxx's Render account |
+| 6 | Ship it (API, web UI, Docker, deploy, observability, demo) | done (v0.6.0); deployed on Render 2026-12-03 |
 
 ## Decisions
 <!-- Claude Code: record judgment calls here, one line each, with the part number. -->
@@ -793,12 +793,11 @@ as caught. The string was fixed and the full run repeated.
 - **Memory** (`docker stats`): 140 MiB idle, 312 MiB after a question with onnxruntime's arena
   off (410 MiB with it on).
 
-**Check 2: the deployed URL works and the README links to it. NOT DONE: needs Maxx.**
-- `render.yaml` and `docs/DEPLOY.md` are ready.
-- Creating the Render account, adding a payment method and pasting `ANTHROPIC_API_KEY` are
-  Maxx's to do (see Notes for Maxx).
-- Once it is live: run the smoke test against the URL, and put the link in the README's "Try
-  it" line.
+**Check 2: the deployed URL works and the README links to it. PASS (2026-12-03).**
+- Maxx deployed the Render Blueprint: <https://footnote-vau6.onrender.com>. `/health` returned 200 in 0.3 s.
+- The Playwright smoke test passed against it with the live model and the generated access
+  key: 1 passed in 16.5 s (about $0.04).
+- The README's "Try it" line links to it. The access key is not in the repo.
 
 **Check 3: Playwright smoke test (ask a question, see an answer with ≥ 1 citation, open it). PASS.**
 `web/e2e/smoke.spec.ts`:
@@ -817,16 +816,17 @@ as caught. The string was fixed and the full run repeated.
 | Fresh-clone `docker compose up` (Apple revenue question) | live | passed, 12.2 s, $0.041 |
 | CI: the built image, seed corpus (hash), `LLM_MODE=replay` | replayed | passed (run 46822410421, job "Docker build and browser smoke test") |
 | Same as CI, emulated locally against `analyst_seed` | replayed | passed, 1.0 s |
+| Deployed on Render (https://footnote-vau6.onrender.com), seed corpus | live | passed, 16.5 s |
 
-**Check 4: README polished top to bottom; PROGRESS shows all 6 parts. PARTLY DONE.**
+**Check 4: README polished top to bottom; PROGRESS shows all 6 parts. PASS (2026-12-03).**
 The README now opens with, in order:
-- the "Try it" line, waiting on check 2;
+- the "Try it" line with the deployed link;
 - the eval headline table;
 - a Mermaid architecture diagram;
 - "What I'd build next at Rogo".
 
-It also has a Part 6 section and a one-command quick start. PROGRESS lists all 6 parts; Part 6
-stays "in review" until the deploy is live.
+It also has a Part 6 section and a step-by-step "How to use it" guide. PROGRESS lists all 6
+parts as done.
 
 **Also verified**
 - **Tests:** `pytest`: 380 passed, 8 live deselected. 33 are new API tests on the synthetic
@@ -910,8 +910,8 @@ CAUGHT | the ONNX embedder pools the CLS token (mean of all tokens) | 1 failed
 test's key). They are listed in `.gitleaksignore` as reviewed false positives.
 
 **Not verified:**
-- **The deploy itself** (check 2): Render's build, its 512 MB limit under a tearsheet, and
-  start-up there.
+- **On the deploy:** only the smoke test (one question) has run. Render's 512 MB limit under
+  a tearsheet run is still untested there.
 - **Real Excel:** the downloaded comps file was checked by size and zip header only here (Part 4
   verified the workbook itself).
 - **Browsers:** Playwright ran Chromium only.
@@ -933,7 +933,7 @@ test's key). They are listed in `.gitleaksignore` as reviewed false positives.
 - **Optional: open one comps workbook in real Excel** (Excel for the web works; Excel desktop isn't installed). LibreOffice already recalculated all three with no errors. A screenshot of the Comps sheet would fill the README placeholder.
 - **Part 5, the 20 human labels (needed for judge agreement):** open `evals/human_labels.csv` in Excel and fill in `correct`, `complete` and `grounded` (1-5) for each of the 20 answers. The judge's scores are hidden so they don't anchor you. Then run `uv run python -m analyst.evals.human_labels agreement` and commit the CSV and `analyst/evals/datasets/human_labels.jsonl`.
 - `analyst_seed` is the seed-only DB used to record the CI smoke replay. Keep it for re-recording after prompt changes (ADR 0007), or drop it: `docker exec footnote-db-1 dropdb -U analyst analyst_seed`.
-- **Part 6, deploy (check 2):** follow `docs/DEPLOY.md`. In short: merge the PR, create a
+- **Part 6, deploy (check 2): DONE 2026-12-03** (<https://footnote-vau6.onrender.com>). For reference, the steps were in `docs/DEPLOY.md`. In short: merge the PR, create a
   Render account with a payment method, then New > Blueprint > this repo. Paste
   `ANTHROPIC_API_KEY` and `SEC_USER_AGENT` when asked, and Apply. Copy the generated `API_KEYS`
   value and open `https://<service>.onrender.com/?key=<it>`. Then tell Claude Code the URL so it
