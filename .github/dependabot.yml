@@ -27,3 +27,7 @@ updates:
       # The project targets Python 3.12. Moving to a new Python is a deliberate change.
       - dependency-name: "python"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # Node: stay on the LTS line (22). Dependabot can't tell LTS (even) majors from
+      # short-lived odd ones (23, 25), so major bumps are done by hand, to the next LTS.
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
