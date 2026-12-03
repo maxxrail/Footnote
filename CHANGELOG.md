@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- Deployed on Render: <https://footnote-vau6.onrender.com>. The Playwright smoke test passes against it; the README's
+  "Try it" line links to it.
+
 ### Removed
 - The README demo GIF (`docs/img/demo.gif`), its recording script (`web/scripts/record_demo.mjs`),
   and the GIF requirement in the Part 6 spec.

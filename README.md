@@ -6,11 +6,11 @@ specific SEC filing passage or XBRL fact. Click a footnote and you see the exact
 highlighted, with a link to the filing on sec.gov. It also runs banker workflows end to end:
 public comps to a formula-driven Excel sheet, one-page tearsheets, and earnings briefs.
 
-**Try it:** _the deployed link goes here once it is live (see [docs/DEPLOY.md](docs/DEPLOY.md))._
+**Try it:** <https://footnote-vau6.onrender.com>
 The demo needs an access key, because it calls a paid model; ask me for a link with one.
 Or run it locally in one command: `docker compose up` (step by step: [How to use it](#how-to-use-it)).
 
-> Status: all 6 parts built (v0.6.0). See [PROGRESS.md](PROGRESS.md).
+> Status: all 6 parts built and deployed (v0.6.0). See [PROGRESS.md](PROGRESS.md).
 
 ## How to use it
 
