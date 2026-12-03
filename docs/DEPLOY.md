@@ -25,7 +25,7 @@ On first start the container:
 5. **Get the access key:** open the `footnote` service > **Environment** > `API_KEYS`. Render
    generated a random value.
 6. **Open** `https://<your-service>.onrender.com/?key=<that value>`. The UI stores the key in
-   the browser and removes it from the address bar. This is the link to put in an application.
+   the browser and removes it from the address bar. This is the link to share.
    The plain URL without `?key=` asks visitors for a key.
    - A generated key can contain `+`. The UI accepts it pasted as-is: a `+` read back as a
      space is turned back into `+`.

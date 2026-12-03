@@ -3,9 +3,9 @@
 ## Goal
 Go beyond chat: run end-to-end workflows that produce the files bankers actually use.
 
-## Why it matters for Rogo
-Rogo sells "end-to-end financial workflows" via purpose-built agents (refreshing public
-comps, reviewing models, reading memos). Producing a correct, formula-driven Excel comps
+## Why it matters
+Much of an analyst's work is end-to-end workflows (refreshing public comps, reviewing
+models, reading memos), not single questions. Producing a correct, formula-driven Excel comps
 sheet is the most recognizable junior-banker task there is.
 
 ## Build

@@ -54,7 +54,7 @@ record the decision, and keep going.
 - Never push to main, never force-push, never rewrite pushed history.
 - Never commit `.env` or any key or token. Never print secrets in output.
 
-## Hard rules (these are what make the project credible to a finance-AI team)
+## Hard rules (these are what make the answers trustworthy)
 
 - **The LLM never does arithmetic.** Every computed number (growth, margins, multiples,
   medians) comes from a deterministic Python function in `analyst/metrics/` with unit tests.

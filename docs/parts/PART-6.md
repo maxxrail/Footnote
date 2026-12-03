@@ -1,8 +1,7 @@
 # Part 6 — Ship it (API, web UI, Docker, deploy, observability, demo)
 
 ## Goal
-Make it a product someone at Rogo can open from a link in your application and use in
-two minutes.
+Make it a product someone can open from a link and use in two minutes.
 
 ## Build
 1. **API** `analyst/api/` (FastAPI):
@@ -27,7 +26,7 @@ two minutes.
 6. **CI**: the `docker` job in `.github/workflows/ci.yml` turns on once the Dockerfile
    exists; make it pass. Add an `npm` entry for `/web` to `.github/dependabot.yml`.
 7. **Demo assets**: README top section with a "Try it" link, the eval
-   headline numbers, architecture diagram, and "What I'd build next at Rogo" (e.g. CRM
+   headline numbers, architecture diagram, and "What I'd build next" (e.g. CRM
    connectors, Excel add-in, transcript ingestion, private-company data).
 
 ## Acceptance checks
