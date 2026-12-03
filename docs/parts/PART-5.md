@@ -3,10 +3,9 @@
 ## Goal
 Prove the agent is accurate, with numbers, and stop regressions automatically.
 
-## Why it matters for Rogo
-Their own postings ask people to "design and run the evaluation and testing layer" for
-agentic surfaces. A candidate who shows a real eval harness with honest scores stands out
-far more than one with a slick demo.
+## Why it matters
+A finance agent is only useful if its accuracy is measured. A real eval harness with
+honest scores says more than a slick demo.
 
 ## Build
 1. **Golden set generator** `analyst/evals/build_gold.py`: auto-generate ~150 numeric

@@ -185,7 +185,7 @@ flowchart LR
 - **Refuse rather than guess.** Companies outside the 25-company universe, and facts that
   aren't in the filings, are refused.
 
-## What I'd build next at Rogo
+## What I'd build next
 
 1. **CRM and data-room connectors.** Bring a deal team's own notes, CIMs and models in as cited
    sources next to the filings, with per-user permissions on what the agent can read.

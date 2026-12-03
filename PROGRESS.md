@@ -823,7 +823,7 @@ The README now opens with, in order:
 - the "Try it" line with the deployed link;
 - the eval headline table;
 - a Mermaid architecture diagram;
-- "What I'd build next at Rogo".
+- "What I'd build next".
 
 It also has a Part 6 section and a step-by-step "How to use it" guide. PROGRESS lists all 6
 parts as done.

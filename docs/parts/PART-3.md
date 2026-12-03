@@ -6,8 +6,8 @@ over the last 3 years, and what did management attribute it to?") by combining s
 facts, deterministic calculations and filing search — and returns an answer where every
 number and claim carries a citation.
 
-## Why it matters for Rogo
-This is the product: "an agent that does the work of a world-class analyst, reliably."
+## Why it matters
+This is the product: an agent that does an analyst's work, reliably.
 Reliability in finance = correct numbers + verifiable sources + honest refusals.
 
 ## Build

@@ -4,7 +4,7 @@
 Turn 10-K / 10-Q documents into searchable, section-aware chunks, and return results that
 can be cited down to the exact character span in the original filing.
 
-## Why it matters for Rogo
+## Why it matters
 Bankers ask things like "what did management say about pricing pressure?" The answer must
 point to the exact paragraph. Retrieval quality and provenance are core to a trusted
 finance AI.

@@ -2,13 +2,12 @@
 
 ## Goal
 Pull real financial data for a list of public companies from SEC EDGAR into Postgres, in a
-clean, normalized shape the agent can trust. This is the foundation: Rogo's value depends on
-"structured, clean" financial data, and so does ours.
+clean, normalized shape the agent can trust. This is the foundation: every answer downstream depends on
+structured, clean financial data.
 
-## Why it matters for Rogo
-Their Financial Data team's job is sourcing and normalizing structured and unstructured
-financial data for the AI. Showing you can build a reliable, cached, idempotent ingestion
-pipeline with provenance on every number is the first signal.
+## Why it matters
+An AI analyst is only as good as the data under it. A reliable, cached, idempotent
+ingestion pipeline with provenance on every number is what the rest is built on.
 
 ## Data sources (all free, no key — but `User-Agent` header is mandatory)
 - Ticker → CIK map: `https://www.sec.gov/files/company_tickers.json`
