@@ -8,7 +8,7 @@
 | 2 | Filing search with citations (hybrid retrieval) | done (v0.2.0); check 3 waived by Maxx: hybrid 14/15 vs vector 15/15 on gold, tied 20/20 on held-out |
 | 3 | The analyst agent (tools, deterministic math, cited answers) | done (v0.3.0) |
 | 4 | Banker deliverables (comps → Excel, tearsheet, earnings brief) | done (v0.4.0); check 3 recalculated in LibreOffice, not Excel |
-| 5 | Evals (golden set, numeric + citation graders, CI gate) | done (v0.5.0); 20 human labels pending (Maxx) |
+| 5 | Evals (golden set, numeric + citation graders, CI gate) | done (v0.5.0); 20 human labels done 2026-12-03 (judge agreement below) |
 | 6 | Ship it (API, web UI, Docker, deploy, observability, demo) | done (v0.6.0); deployed on Render 2026-12-03 |
 
 ## Decisions
@@ -766,8 +766,21 @@ as caught. The string was fixed and the full run repeated.
 | 14 | EV/Revenue gold comes from the agent's own tool path | Already disclosed. README now says it explicitly. |
 
 **Not verified:**
-- **Judge agreement:** the 20 human labels aren't filled in yet, so how well the judge agrees
-  with a person is unmeasured.
+- **Judge agreement:** measured 2026-12-03 on the 20 human labels (Maxx), from
+  `uv run python -m analyst.evals.human_labels agreement`:
+
+  | Dimension | Exact | Within 1 | Mean abs. diff | Judge lower / higher |
+  |---|---|---|---|---|
+  | correct | 50% | 95% | 0.55 | 8 / 2 |
+  | complete | 85% | 100% | 0.15 | 3 / 0 |
+  | grounded | 15% | 80% | 1.05 | 17 / 0 |
+
+  Pass/fail (all three >= 4) agrees on 40%: the judge passes 6 of 20, the human 19. The gap is
+  almost all grounded, and it is one-sided. The judge's rationales flag 72 sentences, mostly
+  ones under a cited bullet or lead-in with no marker of their own (the system prompt says an
+  uncited factual sentence is unsupported); only 3 of 20 rationales mention a passage cut off at
+  `PASSAGE_CHARS` (3000). So the judge-only pass rates in the baseline are a strict lower bound;
+  correct and complete track the human closely.
 - **Grader fixes on the baseline:** the citation-span fixes (#2) and refusal figures with
   citations (#7) aren't reflected in the baseline numbers, because that run didn't store citation
   objects. A new live run would apply them (~$3.20).
@@ -931,7 +944,7 @@ test's key). They are listed in `.gitleaksignore` as reviewed false positives.
 - **Prices:** `data/prices.csv` has closes to 2026-11-23 (Yahoo Finance). Refresh before a demo with `uv run python scripts/fetch_prices.py`; a stale file just means older prices, and each answer cites the price date.
 - The live check costs about $0.14-0.17 per run of the 7 questions (`uv run pytest -m live tests/test_agent_live.py -s`).
 - **Optional: open one comps workbook in real Excel** (Excel for the web works; Excel desktop isn't installed). LibreOffice already recalculated all three with no errors. A screenshot of the Comps sheet would fill the README placeholder.
-- **Part 5, the 20 human labels (needed for judge agreement):** open `evals/human_labels.csv` in Excel and fill in `correct`, `complete` and `grounded` (1-5) for each of the 20 answers. The judge's scores are hidden so they don't anchor you. Then run `uv run python -m analyst.evals.human_labels agreement` and commit the CSV and `analyst/evals/datasets/human_labels.jsonl`.
+- **Part 5, the 20 human labels: DONE 2026-12-03.** Results under Part 5 "Judge agreement".
 - `analyst_seed` is the seed-only DB used to record the CI smoke replay. Keep it for re-recording after prompt changes (ADR 0007), or drop it: `docker exec footnote-db-1 dropdb -U analyst analyst_seed`.
 - **Part 6, deploy (check 2): DONE 2026-12-03** (<https://footnote-vau6.onrender.com>). For reference, the steps were in `docs/DEPLOY.md`. In short: merge the PR, create a
   Render account with a payment method, then New > Blueprint > this repo. Paste

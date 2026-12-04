@@ -531,7 +531,10 @@ What each component buys:
    post-check only enforces markers on sentences with numbers (Part 3 decision).
    *Fix:* extend the post-check to every factual sentence and bullet, keeping the existing
    one-turn repair, and let a list inherit its lead-in's citation explicitly. The 20 human labels
-   will show how much of this is the judge being stricter than a person would be.
+   show that much of this is the judge being stricter than a person: on grounded it scored lower
+   than the human on 17 of 20 answers and never higher (mean 1.05 points lower), and it passed 6
+   of 20 where the human passed 19. Its rationales flag sentences that sit under a cited bullet or
+   lead-in but carry no marker of their own; a reader takes the citation as covering them.
 2. **False "it isn't in the excerpt" claims.** Intel's R&D/MG&A answer says the MG&A passage
    "was cut off" and may not mention an offset, but the cited passage states it: "$118 million of
    higher incentive-based cash compensation". TXN's answer says the strategy's second element
