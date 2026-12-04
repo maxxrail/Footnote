@@ -3,22 +3,30 @@ and the judge prompt (with a fake judge). No network, no LLM."""
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from sqlalchemy import select
 
-from analyst.agent.citations import FactCitation
+from analyst.agent.ask import describe
+from analyst.agent.citations import ComputedCitation, FactCitation
 from analyst.agent.loop import Answer, Trace
 from analyst.agent.postcheck import extract
 from analyst.agent.tools import ToolBox
+from analyst.db.models import Filing
 from analyst.evals.datasets import ExpectedSection, Item
 from analyst.evals.graders import (
+    JUDGE_SYSTEM,
     AnthropicJudge,
     JudgeResult,
+    _source_text,
     _span_supports,
+    build_judge_prompt,
     citation_valid,
+    covering_refs,
     has_numbers,
     headline,
     judge_prompt,
@@ -29,9 +37,10 @@ from analyst.evals.graders import (
     section_hit,
     sentences,
 )
+from analyst.evals.human_labels import passages
 from analyst.metrics.prices import CsvPriceProvider
 from analyst.retrieval import index as index_mod
-from analyst.retrieval.citation import Citation
+from analyst.retrieval.citation import Citation, resolve
 from analyst.retrieval.embed import HashEmbedder
 from tests.fin_corpus import UNIVERSE_CSV, SessionFactory, seed
 
@@ -69,6 +78,13 @@ def fact(box: ToolBox, metric: str = "revenue", year: int = 2025) -> FactCitatio
     )
     c = box.refs[out["results"][0]["values"][0]["ref"]]
     assert isinstance(c, FactCitation)
+    return c
+
+
+def computed_citation(box: ToolBox) -> ComputedCitation:
+    out = json.loads(box.run("compute", {"metric": "growth", "tickers": ["CHIP"]}))
+    c = box.refs[out["results"][0]["ref"]]
+    assert isinstance(c, ComputedCitation)
     return c
 
 
@@ -278,7 +294,11 @@ def test_judge_sees_key_points_sentences_and_cited_text(
     assert (result.correct, result.complete, result.grounded) == (4, 3, 5)
     assert "- Revenue was $1.5 billion in FY2025" in prompt
     assert "[1] CHIP is a chip company." in prompt and "[2] Revenue was $1.50B [^1]." in prompt
-    assert "cites [^1]: XBRL fact us-gaap:Revenues" in prompt and "= 1500000000 USD" in prompt
+    assert "[^1]: XBRL fact us-gaap:Revenues" in prompt and "= 1500000000 USD" in prompt
+    # the unmarked first sentence is covered by the marker that ends its paragraph
+    assert "[1] CHIP is a chip company.\n    covered by [^1] (from its paragraph or bullet)" in (
+        prompt
+    )
     assert Decimal(c.value) == 1_500_000_000
 
 
@@ -332,3 +352,143 @@ def test_judge_gives_up_after_two_malformed_answers() -> None:
     with pytest.raises(ValidationError):
         judge.score("x")
     assert msgs.calls == 2
+
+
+# -- which citations cover a sentence (judge) -------------------------------------------------
+
+
+COVER_TEXT = """Intro claim one. Intro claim two [^1].
+The strategy has three elements [^2]:
+
+- First element is X.
+- Second element is Y [^4].
+- Third element is Z.
+Separate paragraph with no cite.
+Charge: a charge was taken. It was large [^3]. Trailing note.
+| Row | 5 |"""
+
+
+def test_covering_refs_inherit_within_a_line_and_from_a_lead_in() -> None:
+    got = [(refs, how) for _, refs, how in covering_refs(COVER_TEXT)]
+    assert got == [
+        ([1], "line"),  # the marker at the end of its paragraph
+        ([1], "own"),
+        ([2], "own"),
+        ([2], "lead-in"),  # a list item with no marker takes the lead-in's
+        ([4], "own"),
+        ([2], "lead-in"),
+        ([], ""),  # its own paragraph: nothing covers it
+        ([3], "line"),
+        ([3], "own"),
+        ([3], "line"),  # after the last marker on its line: the one before it
+        ([], ""),  # follows a paragraph that is not a lead-in (no colon)
+    ]
+    # same sentences, same order, as sentences(): the judge's indexes still line up
+    assert [s for s, _, _ in covering_refs(COVER_TEXT)] == [s for s, _ in sentences(COVER_TEXT)]
+
+
+TABLE_TEXT = """**Revenue by segment:**
+| Segment | FY2024 | FY2023 |
+|---|---|---|
+| Cloud | 10 [^1] | 8 [^1] |
+| Devices | 5 [^2] | 6 [^2] |
+**Outlook**
+It depends on demand."""
+
+
+def test_covering_refs_tables_headings_and_list_introducers() -> None:
+    got = [(refs, how) for _, refs, how in covering_refs(TABLE_TEXT)]
+    assert got == [
+        ([1, 2], "list"),  # a lead-in with no marker: covered by the table it introduces
+        ([], "structure"),  # header row
+        ([], "structure"),  # |---|
+        ([1, 1], "own"),  # one marker per cell
+        ([2, 2], "own"),
+        ([], "structure"),  # a heading makes no claim
+        ([], ""),
+    ]
+
+
+def test_judge_prompt_lists_passages_once_and_marks_uncovered_sentences() -> None:
+    prompt = build_judge_prompt("Q?", ["k"], "Covered [^1].\nNot covered.", ["PASSAGE ONE"])
+    assert prompt.count("PASSAGE ONE") == 1
+    assert "[^1]: PASSAGE ONE" in prompt
+    assert "[2] Not covered.\n    covered by: none" in prompt
+
+
+def test_covering_refs_do_not_reach_past_their_own_list() -> None:
+    def how(text: str) -> list[tuple[list[int], str]]:
+        return [(refs, h) for _, refs, h in covering_refs(text)]
+
+    # a table after a blank line doesn't inherit an earlier bullet list's lead-in
+    table = "Key figures [^2]:\n- Revenue $10B [^1]\n\n| M | V |\n|---|---|\n| E | 3B |"
+    assert how(table)[-1] == ([], "")
+    # a nested item's lead-in is its parent item, not the top-level lead-in
+    nested = "Overview [^1]:\n- Segments [^2]:\n  - Cloud grew.\n- Other."
+    assert how(nested)[2:] == [([2], "lead-in"), ([1], "lead-in")]
+    # a cited line above a list that doesn't end in a colon is not its lead-in
+    assert how("Revenue grew [^1].\n- A detail.")[-1] == ([], "")
+    # only the colon sentence is the lead-in: another sentence's marker doesn't pass down
+    assert how("Revenue was $10B [^1]. Risks include:\n- Tariffs.")[-1] == ([], "")
+    # a list's markers cover only the colon sentence, not the rest of its paragraph
+    assert how("Sold phones. Details include:\n- A [^1].") == [
+        ([], ""),
+        ([1], "list"),
+        ([1], "own"),
+    ]
+    # a bold sentence makes a claim; a bold title doesn't
+    assert how("**Adobe treats competition as a major risk.**\n**Outlook**") == [
+        ([], ""),
+        ([], "structure"),
+    ]
+
+
+def test_rejudge_passages_read_filing_spans_like_the_live_judge(
+    box: ToolBox, session_factory: SessionFactory
+) -> None:
+    out = json.loads(box.run("search_filings", {"query": "operating margin", "ticker": "CHIP"}))
+    c = box.refs[out["results"][0]["ref"]]
+    assert isinstance(c, Citation)
+    stored = describe(c)
+    missing = stored.replace(c.accession, "0000000000-00-000000")
+    past_end = stored.replace(f"-{c.char_end}:", f"-{c.char_end + 10**8}:")
+    with session_factory() as s:
+        filing = s.scalars(select(Filing).where(Filing.accession == c.accession)).one()
+        filing.period_of_report = dt.date(2025, 12, 31)
+        s.flush()
+        got = passages(s, [stored, missing, "CHIP revenue = 1 USD", past_end])
+        live = _source_text(s, c)
+        text = " ".join(resolve(c, s).split())
+    assert "for the period ended 2025-12-31" in live
+    assert got[3].endswith("] (span does not resolve)")
+    # byte-identical to what the live judge sees: the citation's label, then the span
+    assert got[0] == live and live.endswith(text) and len(text) > len(c.snippet[:120])
+    assert live.startswith(f"[CHIP 10-K filed {c.filed_at}") and f"{c.section}" in live
+    assert got[1].endswith("] (span does not resolve)")
+    assert got[2] == "CHIP revenue = 1 USD"
+
+
+def test_judge_passages_carry_the_filing_label_and_computed_inputs(
+    box: ToolBox, session_factory: SessionFactory
+) -> None:
+    """The judge can check 'NVIDIA's fiscal 2026 10-K (filed ...) says' against the label,
+    and a computed growth's dollar inputs against its inputs (ADR 0010)."""
+    out = json.loads(box.run("search_filings", {"query": "operating margin", "ticker": "CHIP"}))
+    c = box.refs[out["results"][0]["ref"]]
+    assert isinstance(c, Citation)
+    with session_factory() as s:
+        no_period = _source_text(s, c)
+        filing = s.scalars(select(Filing).where(Filing.accession == c.accession)).one()
+        filing.period_of_report = dt.date(2025, 12, 31)
+        s.flush()
+        text = _source_text(s, c)
+        computed = _source_text(s, computed_citation(box))
+    assert no_period.startswith(f"[CHIP 10-K filed {c.filed_at}, {c.section}")
+    assert text.startswith(
+        f"[CHIP 10-K filed {c.filed_at} for the period ended 2025-12-31, {c.section}"
+    )
+    cc = computed_citation(box)
+    assert all(f"{i.label} = {i.value}" in computed for i in cc.inputs) and cc.inputs
+    prompt = build_judge_prompt("Q?", ["k"], "X [^1].", [text])
+    assert f"[^1]: [CHIP 10-K filed {c.filed_at}" in prompt
+    assert "bracketed label" in JUDGE_SYSTEM

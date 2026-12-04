@@ -7,10 +7,10 @@
  "corpus": "full",
  "model": "claude-sonnet-5-5",
  "items": 224,
- "graded": 223,
+ "graded": 224,
  "skipped": 0,
- "errors": 1,
- "accuracy": 0.8789,
+ "errors": 0,
+ "accuracy": 0.9152,
  "numeric_accuracy": 1.0,
  "numeric_by_template": {
   "ev_to_revenue": 1.0,
@@ -22,21 +22,22 @@
   "revenue_cagr": 1.0,
   "revenue_growth": 1.0
  },
- "qualitative_pass": 0.069,
+ "qualitative_pass": 0.3667,
  "qualitative_scores": {
-  "correct": 4.59,
-  "complete": 4.72,
-  "grounded": 3.48
+  "correct": 4.63,
+  "complete": 4.57,
+  "grounded": 4.17
  },
- "section_hit": 1.0,
+ "section_hit": 0.9667,
  "refusal_accuracy": 1.0,
  "refusal_precision": 1.0,
  "refusal_recall": 1.0,
- "citation_valid": 0.8702,
+ "citation_valid": 0.9091,
  "citations_resolve": 1.0,
- "latency_p50_s": 3.63,
- "latency_p95_s": 13.58,
- "cost_total_usd": "3.1220",
- "cost_per_query_usd": "0.0140",
- "regraded_from": "evals\\results\\20261201-172025-all-none"
+ "latency_p50_s": 4.38,
+ "latency_p95_s": 15.12,
+ "cost_total_usd": "2.8272",
+ "cost_per_query_usd": "0.0126",
+ "regraded_from": "evals\\results\\20261203-194136-all-none",
+ "rejudge_cost_usd": 0.450792
 }
