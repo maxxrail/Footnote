@@ -37,7 +37,7 @@ from sqlalchemy.orm import Session
 
 from analyst.db.models import FilingText
 from analyst.evals.datasets import DATASETS, load
-from analyst.evals.graders import Judge, build_judge_prompt
+from analyst.evals.graders import Judge, build_judge_prompt, filing_label
 
 LABELS = DATASETS / "human_labels.jsonl"
 SHEET = Path("evals/human_labels.csv")
@@ -129,22 +129,29 @@ def _rate(xs: Sequence[bool]) -> float | None:
     return round(sum(xs) / len(xs), 3) if xs else None
 
 
-_SPAN = re.compile(r"accession (\S+), chars (\d+)-(\d+)")
+_HEAD = re.compile(
+    r"^(?P<ticker>\S+) (?P<form>\S+) filed (?P<filed>\S+), (?P<section>.+?) \((?P<title>.*)\), "
+    r"accession (?P<acc>\S+), chars (?P<a>\d+)-(?P<b>\d+)$"
+)
 
 
 def passages(s: Session, citations: Sequence[str]) -> list[str]:
     """Each stored citation's source text, as the judge sees it. A filing citation's span
-    is read from `filing_texts`; a fact or computed citation is its own description."""
+    is read from `filing_texts` under the same label the live judge gives it; a fact or
+    computed citation is its own description (the live judge also sees a computed value's
+    inputs, which the stored description lacks)."""
     out = []
     for c in citations:
-        head = c.split(': "', 1)[0]
-        m = _SPAN.search(head)
+        m = _HEAD.match(c.split(': "', 1)[0])
         if not m:
             out.append(c)
             continue
-        acc, a, b = m.group(1), int(m.group(2)), int(m.group(3))
+        acc, a, b = m["acc"], int(m["a"]), int(m["b"])
+        label = filing_label(s, acc, m["ticker"], m["form"], m["filed"], m["section"], m["title"])
         text = s.scalar(select(FilingText.text).where(FilingText.accession == acc))
-        out.append(" ".join(text[a:b].split()) if text else "(span does not resolve)")
+        ok = text is not None and 0 <= a < b <= len(text)  # as `resolve` checks the span
+        span = " ".join(text[a:b].split()) if ok and text else "(span does not resolve)"
+        out.append(f"[{label}] {span}")
     return out
 
 

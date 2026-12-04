@@ -265,37 +265,61 @@ def regrade(
     old: Sequence[ItemResult],
     session_factory: Callable[..., Any] = session_scope,
     dataset: Sequence[Item] | None = None,
-) -> list[ItemResult]:
+    judge: graders.Judge | None = None,
+    concurrency: int = 4,
+) -> tuple[list[ItemResult], Decimal | None]:
     """Re-run the deterministic graders on stored answers, keeping the judge's stored
-    scores. Answers whose citation objects weren't stored (runs before --regrade existed)
-    keep their stored citation grade; the pass rule is still re-applied."""
+    scores, or, given `judge` (--rejudge), scoring the stored answers with it: the agent is
+    not called. Answers whose citation objects weren't stored (runs before --regrade
+    existed) keep their stored citation grade; the pass rule is still re-applied. Returns
+    the results and the judge's cost (0 without a judge; None if a price is unknown)."""
     items = {it.id: it for it in (dataset if dataset is not None else load(["all", "smoke"]))}
-    out = []
-    for r in old:
-        if r.status != "graded" or r.answer is None:
-            out.append(r)
-            continue
-        item = items[r.id]
-        have_cites = bool(r.citation_data) or not r.citations
-        answer = Answer(
-            question=r.question,
-            text=r.answer,
-            citations=_CITATIONS.validate_python(r.citation_data) if have_cites else [],
-            confidence=r.confidence or "low",
-            refused=bool(r.refused),
-            unverified_numbers=r.flags.get("unverified", []),
-            uncited_numbers=r.flags.get("uncited", []),
-            miscited_numbers=r.flags.get("miscited", []),
-            trace=Trace.model_validate(r.trace or {}),
-        )
-        new, _ = grade(item, answer, StoredJudge(r.judge), session_factory)
-        if not have_cites:  # citation-based grades can't be recomputed: keep the stored ones
-            new.citations, new.citation, new.section_hit = r.citations, r.citation, r.section_hit
-            new.passed = _component_pass(new) and (r.citation is None or bool(r.citation["passed"]))
-        new.latency_s, new.cost_usd = r.latency_s, r.cost_usd
-        new.steps, new.trace = r.steps, r.trace
-        out.append(new)
-    return out
+    with ThreadPoolExecutor(max_workers=max(1, concurrency) if judge else 1) as pool:
+        graded = list(pool.map(lambda r: _regrade_one(r, items, session_factory, judge), old))
+    cost: Decimal | None = Decimal(0)
+    for _, c in graded:
+        cost = None if cost is None or c is None else cost + c
+    return [r for r, _ in graded], cost
+
+
+def _regrade_one(
+    r: ItemResult,
+    items: dict[str, Item],
+    session_factory: Callable[..., Any],
+    judge: graders.Judge | None,
+) -> tuple[ItemResult, Decimal | None]:
+    if r.status != "graded" or r.answer is None:
+        return r, Decimal(0)
+    item = items[r.id]
+    have_cites = bool(r.citation_data) or not r.citations
+    answer = Answer(
+        question=r.question,
+        text=r.answer,
+        citations=_CITATIONS.validate_python(r.citation_data) if have_cites else [],
+        confidence=r.confidence or "low",
+        refused=bool(r.refused),
+        unverified_numbers=r.flags.get("unverified", []),
+        uncited_numbers=r.flags.get("uncited", []),
+        miscited_numbers=r.flags.get("miscited", []),
+        trace=Trace.model_validate(r.trace or {}),
+    )
+    if judge is not None and not have_cites:
+        # no citation objects stored: the live judge would see no passages and mark every
+        # claim ungrounded, so the stored scores stay
+        judge = None
+    try:
+        new, judge_cost = grade(item, answer, judge or StoredJudge(r.judge), session_factory)
+    except Exception as exc:  # a failed re-judge keeps the stored result, not the whole run
+        if judge is None:
+            raise
+        note = f"rejudge failed, stored result kept: {type(exc).__name__}: {exc}"
+        return r.model_copy(update={"error": note}), None
+    if not have_cites:  # citation-based grades can't be recomputed: keep the stored ones
+        new.citations, new.citation, new.section_hit = r.citations, r.citation, r.section_hit
+        new.passed = _component_pass(new) and (r.citation is None or bool(r.citation["passed"]))
+    new.latency_s, new.cost_usd = r.latency_s, r.cost_usd
+    new.steps, new.trace = r.steps, r.trace
+    return new, judge_cost if judge else Decimal(0)
 
 
 def prices_path(corpus: str) -> Path:
@@ -450,6 +474,7 @@ def summarize(results: Sequence[ItemResult], cfg: Config) -> dict[str, Any]:
         "ablation": cfg.ablation,
         "corpus": cfg.corpus,
         "model": cfg.model or get_settings().anthropic_model,
+        "judge_model": cfg.judge_model or cfg.model or get_settings().anthropic_model,
         "items": len(results),
         "graded": len(graded),
         "skipped": sum(1 for r in results if r.status == "skipped"),
@@ -599,9 +624,16 @@ def main(argv: Sequence[str] | None = None) -> int:  # pragma: no cover - CLI
         type=Path,
         help="re-grade a saved run directory with the current graders (no model calls)",
     )
+    ap.add_argument(
+        "--rejudge",
+        action="store_true",
+        help="with --regrade: score the stored answers with the live judge (no agent calls)",
+    )
     args = ap.parse_args(argv)
     if args.regrade:
-        return _regrade_cli(args.regrade, args.gate)
+        return _regrade_cli(args.regrade, args.gate, args.rejudge, args.judge_model)
+    if args.rejudge:
+        ap.error("--rejudge needs --regrade RUN_DIR")
 
     datasets = [d.strip() for d in args.dataset.split(",") if d.strip()]
     cfg = Config(
@@ -669,20 +701,36 @@ def _write_run(run_dir: Path, results: Sequence[ItemResult], summary: dict[str, 
     return md
 
 
-def _regrade_cli(src: Path, gate_file: Path | None) -> int:  # pragma: no cover - CLI
+def _regrade_cli(  # pragma: no cover - CLI
+    src: Path, gate_file: Path | None, rejudge: bool = False, judge_model: str | None = None
+) -> int:
     from analyst.agent.ask import safe_print
 
     old_summary = json.loads((src / "summary.json").read_text(encoding="utf-8"))
     lines = (src / "results.jsonl").read_text(encoding="utf-8").splitlines()
     old = [ItemResult.model_validate_json(x) for x in lines if x.strip()]
-    results = regrade(old)
+    judge = None
+    if rejudge:
+        from analyst.evals.graders import AnthropicJudge
+
+        judge = AnthropicJudge(judge_model or old_summary.get("judge_model"))
+    results, judge_cost = regrade(old, judge=judge)
     cfg = Config(datasets=old_summary["datasets"], ablation=old_summary["ablation"])
     cfg.corpus, cfg.model = old_summary.get("corpus", ""), old_summary.get("model")
+    cfg.judge_model = judge.model if judge else old_summary.get("judge_model")
     summary = summarize(results, cfg)
     summary["regraded_from"] = str(src)
-    run_dir = src.parent / f"{src.name}-regraded"
+    if judge:
+        summary["rejudge_cost_usd"] = None if judge_cost is None else float(judge_cost)
+    run_dir = src.parent / f"{src.name}-{'rejudged' if judge else 'regraded'}"
     md = _write_run(run_dir, results, summary)
     safe_print(md.split("\nNumeric accuracy by template")[0])
+    if judge:
+        cost = "unknown" if judge_cost is None else f"${judge_cost:.4f}"
+        failed = [r.id for r in results if (r.error or "").startswith("rejudge failed")]
+        if failed:
+            safe_print(f"re-judge failed for {len(failed)} items, stored scores kept: {failed}")
+        safe_print(f"re-judge cost: {cost} (the summary's cost line is the original run's)")
     safe_print(f"results: {run_dir}")
     if gate_file:
         below = gate(summary, f"{','.join(cfg.datasets)}@{cfg.corpus}", gate_file)

@@ -197,8 +197,8 @@ MUTS = [
     (
         "regrade keeps stored citation grades it can't recompute (recomputes from nothing)",
         RUN,
-        "        if not have_cites:",
-        "        if False:",
+        "    if not have_cites:",
+        "    if False:",
         [T_R + "test_regrade_reapplies_the_graders_without_model_calls"],
     ),
     # -- seed and splitting ------------------------------------------------------------------
@@ -280,6 +280,62 @@ MUTS = [
         '        r.setdefault("judge_v1", r["judge"])',
         '        r["judge_v1"] = r["judge"]',
         [T_H + "test_rejudge_keeps_the_first_judge_and_uses_the_current_prompt"],
+    ),
+    (
+        "the judge sees a filing passage without its label (ADR 0010)",
+        GR,
+        '        return f"[{label}] {text}"',
+        "        return text",
+        [T_G + "test_judge_passages_carry_the_filing_label_and_computed_inputs"],
+    ),
+    (
+        "the filing label drops the period of report",
+        GR,
+        '    when = f" for the period ended {period}" if period else ""',
+        '    when = ""',
+        [T_G + "test_judge_passages_carry_the_filing_label_and_computed_inputs"],
+    ),
+    (
+        "a computed passage drops its inputs",
+        GR,
+        '    inputs = "; ".join(f"{i.label} = {i.value}" for i in c.inputs)',
+        '    inputs = ""',
+        [T_G + "test_judge_passages_carry_the_filing_label_and_computed_inputs"],
+    ),
+    (
+        "rejudge's passages lose the label the live judge sees",
+        HL,
+        '        out.append(f"[{label}] {span}")',
+        "        out.append(span)",
+        [T_G + "test_rejudge_passages_read_filing_spans_like_the_live_judge"],
+    ),
+    (
+        "--rejudge silently keeps the stored judge scores",
+        RUN,
+        "    new, judge_cost = grade(item, answer, judge or StoredJudge(r.judge), session_factory)",
+        "    new, judge_cost = grade(item, answer, StoredJudge(r.judge), session_factory)",
+        [T_R + "test_rejudge_scores_stored_answers_with_a_live_judge_only"],
+    ),
+    (
+        "--rejudge judges an old run against no passages",
+        RUN,
+        "    if judge is not None and not have_cites:",
+        "    if False:",
+        [T_R + "test_rejudge_keeps_stored_scores_when_it_cannot_judge_fairly"],
+    ),
+    (
+        "one failed judge call loses the whole re-judge",
+        RUN,
+        "        if judge is None:",
+        "        if True:",
+        [T_R + "test_rejudge_keeps_stored_scores_when_it_cannot_judge_fairly"],
+    ),
+    (
+        "rejudge reads a span past the text's end",
+        HL,
+        "0 <= a < b <= len(text)",
+        "0 <= a < b",
+        [T_G + "test_rejudge_passages_read_filing_spans_like_the_live_judge"],
     ),
 ]
 

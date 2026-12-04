@@ -29,12 +29,13 @@ from decimal import Decimal
 from typing import Protocol
 
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from analyst.agent.citations import AnyCitation, ComputedCitation, FactCitation
 from analyst.agent.loop import Answer
 from analyst.agent.postcheck import MARKER, SENTENCE, Num, blank_list_numbers, extract
-from analyst.db.models import Fact
+from analyst.db.models import Fact, Filing
 from analyst.evals.datasets import Item
 from analyst.retrieval.citation import Citation, resolve, verify
 
@@ -385,7 +386,11 @@ introduces. A reader takes those as covering it, and so do you: judge the senten
 those passages. A sentence with a factual claim and no covering marker is unsupported;
 headings, table headers and connectors make no claim. List the 1-based indexes of
 sentences that their covering passages do not support. Be strict and literal about
-content; don't reward length."""
+content; don't reward length.
+Each filing passage starts with a bracketed label taken from the citation: company, form,
+filing date, period and section. A claim about which filing, date or period a passage comes
+from is supported by that label. A computed value lists its inputs, and they support the
+figures they show."""
 
 
 def judge_prompt(s: Session, item: Item, answer: Answer) -> str:
@@ -429,15 +434,38 @@ def build_judge_prompt(
     return "\n".join(lines)
 
 
+def filing_label(
+    s: Session, accession: str, ticker: str, form: str, filed_at: object, section: str, title: str
+) -> str:
+    """What a reader sees on a filing citation, plus the filing's period: 'NVDA 10-K filed
+    2026-02-25 for the period ended 2026-01-25, Item 1A (Risk Factors)'. The judge needs
+    it to check claims about which filing or year a passage comes from."""
+    period = s.scalar(select(Filing.period_of_report).where(Filing.accession == accession))
+    when = f" for the period ended {period}" if period else ""
+    where = section if not title or title == section else f"{section} ({title})"
+    return f"{ticker} {form} filed {filed_at}{when}, {where}"
+
+
 def _source_text(s: Session, c: AnyCitation) -> str:
     if isinstance(c, Citation):
+        label = filing_label(
+            s, c.accession, c.ticker, c.form, c.filed_at, c.section, c.section_title
+        )
         try:
-            return " ".join(resolve(c, s).split())
+            text = " ".join(resolve(c, s).split())
         except (LookupError, ValueError):
-            return "(span does not resolve)"
+            text = "(span does not resolve)"
+        return f"[{label}] {text}"
     if isinstance(c, FactCitation):
-        return f"XBRL fact {c.concept} {c.label} = {c.value} {c.unit} ({c.form} {c.accession})"
-    return f"Computed {c.label} = {c.value} {c.unit}: {c.formula}"
+        period = f"{c.period_start}..{c.period_end}" if c.period_start else f"at {c.period_end}"
+        return (
+            f"XBRL fact {c.concept} {c.label} = {c.value} {c.unit} ({c.ticker}, {period}, "
+            f"{c.form} filed {c.filed_at}, {c.accession})"
+        )
+    value = c.value if c.value is not None else f"none ({c.note})"
+    inputs = "; ".join(f"{i.label} = {i.value}" for i in c.inputs)
+    note = f"; note: {c.note}" if c.note and c.value is not None else ""
+    return f"Computed {c.label} = {value} {c.unit}: {c.formula}; inputs: {inputs or 'none'}{note}"
 
 
 def llm_judge(s: Session, judge: Judge, item: Item, answer: Answer) -> tuple[JudgeResult, object]:

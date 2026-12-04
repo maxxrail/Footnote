@@ -263,7 +263,7 @@ def test_regrade_reapplies_the_graders_without_model_calls(
 ) -> None:
     results, _ = run(env, session_factory)
     assert all(r.citation_data or not r.citations for r in results)
-    again = regrade(results, session_factory, ITEMS)
+    again, _ = regrade(results, session_factory, ITEMS)
     strip = lambda rs: [(r.id, r.status, r.passed, r.citation) for r in rs]  # noqa: E731
     assert strip(again) == strip(results)
     # an older run without citation objects keeps its citation grade, with the new pass rule
@@ -271,9 +271,71 @@ def test_regrade_reapplies_the_graders_without_model_calls(
     old = by["qual"].model_copy(
         update={"citation_data": [], "citation": {**by["qual"].citation, "passed": False}}
     )
-    (re,) = regrade([old], session_factory, ITEMS)
+    (re,), _ = regrade([old], session_factory, ITEMS)
     assert re.citation == old.citation and re.passed is False
     assert re.section_hit == old.section_hit is True
+
+
+def test_rejudge_scores_stored_answers_with_a_live_judge_only(
+    env: Path, session_factory: SessionFactory
+) -> None:
+    """--regrade --rejudge: the judge is called again on the stored answers (qualitative
+    only), the agent is not, and the judge's cost is returned (ADR 0010)."""
+    results, _ = run(env, session_factory)
+
+    class Harsh(FakeJudge):
+        def __init__(self) -> None:
+            self.prompts: list[str] = []
+
+        def score(self, prompt: str) -> tuple[JudgeResult, object]:
+            self.prompts.append(prompt)
+            result, usage = super().score(prompt)
+            return result.model_copy(update={"grounded": 2}), usage
+
+    judge = Harsh()
+    again, cost = regrade(results, session_factory, ITEMS, judge=judge)
+    by = {r.id: r for r in again}
+    judged = [r.id for r in results if r.judge]
+    assert judged and len(judge.prompts) == len(judged)
+    assert all((by[i].judge or {}).get("grounded") == 2 and not by[i].passed for i in judged)
+    assert [r.answer for r in again] == [r.answer for r in results]
+    assert cost is not None and cost > 0
+    _, stored_cost = regrade(results, session_factory, ITEMS)
+    assert stored_cost == 0
+
+
+def test_rejudge_keeps_stored_scores_when_it_cannot_judge_fairly(
+    env: Path, session_factory: SessionFactory
+) -> None:
+    """Review findings: one failed judge call must not lose the whole re-judge, and an old
+    run without citation objects must not be judged against no passages."""
+    results, _ = run(env, session_factory)
+    qual = next(r for r in results if r.id == "qual")
+    assert qual.judge is not None
+
+    class Broken(FakeJudge):
+        def score(self, prompt: str) -> tuple[JudgeResult, object]:
+            raise RuntimeError("judge API down")
+
+    again, cost = regrade(results, session_factory, ITEMS, judge=Broken())
+    by = {r.id: r for r in again}
+    assert by["qual"].judge == qual.judge and by["qual"].passed == qual.passed
+    assert (by["qual"].error or "").startswith("rejudge failed") and cost is None
+    assert len(again) == len(results)
+
+    old = qual.model_copy(update={"citation_data": []})
+
+    class Counting(FakeJudge):
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def score(self, prompt: str) -> tuple[JudgeResult, object]:
+            self.calls += 1
+            return super().score(prompt)
+
+    judge = Counting()
+    (kept,), _ = regrade([old], session_factory, ITEMS, judge=judge)
+    assert judge.calls == 0 and kept.judge == qual.judge
 
 
 def test_the_seed_corpus_pins_its_own_prices(env: Path) -> None:
