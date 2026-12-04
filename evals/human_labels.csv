@@ -6,12 +6,12 @@ qual-01-NVDA,"According to NVIDIA's 10-K for fiscal 2026, how did U.S. export li
 
 - **Charge:** Demand for H20 products diminished. NVIDIA took a $4.5 billion charge in Q1 fiscal 2026 for excess H20 inventory and purchase obligations [^1].
 - **Licenses granted:** In August 2025 the government granted licenses to ship certain H20 products to certain China-based customers. NVIDIA generated about $60 million of H20 revenue under those licenses [^1].
-- **Revenue-share expectation:** U.S. officials said they expect the government to receive 15% or more of the revenue from licensed sales [^1]. No regulation codifying this was published [^1].","NVDA 10-K filed 2026-02-25, Item 1A (Risk Factors), accession 0001045810-26-000021, chars 137200-141286: ""In April 2025, the USG informed us that it requires a license for export to China (including Hong Kong and Macau) and D:""",,,
+- **Revenue-share expectation:** U.S. officials said they expect the government to receive 15% or more of the revenue from licensed sales [^1]. No regulation codifying this was published [^1].","NVDA 10-K filed 2026-02-25, Item 1A (Risk Factors), accession 0001045810-26-000021, chars 137200-141286: ""In April 2025, the USG informed us that it requires a license for export to China (including Hong Kong and Macau) and D:""",5,5,5
 qual-02-NVDA,What does NVIDIA's MD&A say caused its gross margin to decline in fiscal 2026?,"- The business model transitioned from Hopper HGX systems to Blackwell full-scale datacenter solutions
 - A $4.5 billion charge for H20 excess inventory and purchase obligations also reduced gross margin","NVIDIA's fiscal 2026 10-K MD&A gives two causes for the gross margin decline [^1]:
 
 1. **Shift in business model.** The business moved from offering Hopper HGX systems to Blackwell full-scale datacenter solutions [^1].
-2. **H20 charge.** A $4.5 billion charge for H20 excess inventory and purchase obligations also weighed on gross margin [^1].","NVDA 10-K filed 2026-02-25, Item 7 (Management's Discussion and Analysis), accession 0001045810-26-000021, chars 191194-195306: ""Gaming revenue for fiscal year 2026 was up 41% from a year ago, driven by strong Blackwell demand. We expect supply cons""",,,
+2. **H20 charge.** A $4.5 billion charge for H20 excess inventory and purchase obligations also weighed on gross margin [^1].","NVDA 10-K filed 2026-02-25, Item 7 (Management's Discussion and Analysis), accession 0001045810-26-000021, chars 191194-195306: ""Gaming revenue for fiscal year 2026 was up 41% from a year ago, driven by strong Blackwell demand. We expect supply cons""",5,5,5
 qual-03-MSFT,"In its fiscal 2026 10-K MD&A, what product-level drivers does Microsoft give for its revenue and gross margin?","- Microsoft 365 Consumer cloud revenue grew 28%, driven by revenue per user and subscriber growth
 - LinkedIn revenue increased 11% and Dynamics 365 revenue grew 18%
 - Cost of revenue rose on investments in AI infrastructure for Microsoft 365 Copilot
@@ -37,7 +37,7 @@ qual-03-MSFT,"In its fiscal 2026 10-K MD&A, what product-level drivers does Micr
 **Intelligent Cloud**
 - The excerpts I retrieved don't include the segment's detailed Azure growth percentage, so I haven't quoted one. The only Intelligent Cloud driver in these excerpts is the overview statement that revenue increased on Azure. [^1]","MSFT 10-K filed 2026-07-29, Item 7 (Management's Discussion and Analysis), accession 0001193125-26-323660, chars 153673-157423: ""Revenue increased $50.1 billion or 18% driven by growth in Microsoft Cloud. Intelligent Cloud revenue increased driven b""
 MSFT 10-K filed 2026-07-29, Item 7 (Management's Discussion and Analysis), accession 0001193125-26-323660, chars 156937-161220: ""Microsoft 365 Consumer products and cloud services revenue increased $1.8 billion or 24%. Microsoft 365 Consumer cloud r""
-MSFT 10-K filed 2026-07-29, Item 7 (Management's Discussion and Analysis), accession 0001193125-26-323660, chars 160645-164519: ""Gross margin increased $1.2 billion or 4% driven by growth in Search advertising and Windows OEM. Gross margin percentag""",,,
+MSFT 10-K filed 2026-07-29, Item 7 (Management's Discussion and Analysis), accession 0001193125-26-323660, chars 160645-164519: ""Gross margin increased $1.2 billion or 4% driven by growth in Search advertising and Windows OEM. Gross margin percentag""",5,5,4
 qual-04-MSFT,What AI-related cybersecurity risks does Microsoft describe in its latest 10-Q risk factors?,"- Threat actors use AI to increase the speed and scale of attacks, automate reconnaissance and exploit vulnerabilities faster
 - Attacks may use, manipulate or misuse AI models or agents
 - Microsoft's capabilities may not detect some new attack methods, which could persist undetected","In its latest 10-Q (filed 2026-10-28), Microsoft's cybersecurity risk factor describes these AI-related risks:
@@ -51,7 +51,7 @@ Compared with the April 2026 10-Q, the October filing adds the AI-specific langu
 MSFT 10-Q filed 2026-10-28, Part II, Item 1A (Risk Factors), accession 0001193125-26-436133, chars 131850-134211: ""CYBERSECURITY, DATA PRIVACY, AND PLATFORM ABUSE RISKS
 Cyberattacks and security vulnerabilities could lead to reduced re""
 MSFT 10-Q filed 2026-04-29, Part II, Item 1A (Risk Factors), accession 0001193125-26-191507, chars 145344-149330: ""PART II
-Cyberthreats are constantly evolving and becoming increasingly sophisticated and complex, increasing the difficu""",,,
+Cyberthreats are constantly evolving and becoming increasingly sophisticated and complex, increasing the difficu""",3,5,3
 qual-05-AAPL,What does Apple's 10-K say about its reliance on outsourcing partners for manufacturing?,"- Substantially all manufacturing is done by outsourcing partners, primarily in China mainland, India, Japan, South Korea, Taiwan and Vietnam
 - A significant concentration of manufacturing is with a small number of partners, often in single locations
 - This reduces Apple's direct control over production and can affect quality or quantity","Apple's 10-K risk factors say it depends heavily on outsourcing partners:
@@ -67,7 +67,7 @@ Total | $11,226
 Contingencies
 The Company is subject to various legal proceedings and claims that have ""
 AAPL 10-K filed 2025-10-31, Item 8 (Financial Statements and Supplementary Data), accession 0000320193-25-000079, chars 170579-174264: ""The Company uses some custom components that are not commonly used by its competitors, and new products introduced by th""
-AAPL 10-K filed 2026-11-03, Item 1A (Risk Factors), accession 0000320193-26-000026, chars 32289-36283: ""Political events, trade and other international disputes, geopolitical tensions, conflict, terrorism, natural disasters,""",,,
+AAPL 10-K filed 2026-11-03, Item 1A (Risk Factors), accession 0000320193-26-000026, chars 32289-36283: ""Political events, trade and other international disputes, geopolitical tensions, conflict, terrorism, natural disasters,""",5,5,5
 qual-06-AAPL,How did Apple's net sales by product category change in fiscal 2024 compared with fiscal 2023?,"- iPhone net sales were roughly flat at about $201.2 billion
 - Services grew 13% to about $96.2 billion
 - Mac grew 2%, while iPad fell 6% and Wearables, Home and Accessories fell 7%
@@ -88,7 +88,7 @@ Management's explanations for the changes [^3]:
 - **iPhone:** Described as relatively flat.","AAPL revenue = 391035000000 USD (us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax, 2023-10-01..2024-09-28), 10-K accession 0000320193-26-000026, fact 21237
 AAPL revenue = 383285000000 USD (us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax, 2022-09-25..2023-09-30), 10-K accession 0000320193-25-000079, fact 21224
 AAPL 10-K filed 2024-11-01, Item 7 (Management's Discussion and Analysis), accession 0000320193-24-000123, chars 106121-109398: ""Rest of Asia Pacific
-Rest of Asia Pacific net sales increased during 2024 compared to 2023 due primarily to higher net s""",,,
+Rest of Asia Pacific net sales increased during 2024 compared to 2023 due primarily to higher net s""",5,5,5
 qual-07-JPM,How does JPMorgan Chase govern and measure its structural interest rate risk?,"- Structural interest rate risk arises from traditional banking activities: loans, deposits, debt issuance and the investment securities portfolio
 - Treasury and CIO calculate the structural interest rate risk profile and review it with senior management
 - The CTC Risk Committee sets the interest rate risk policy and limits, approved by the Board Risk Committee
@@ -114,7 +114,7 @@ JPM 10-Q filed 2026-08-06, Part I, Item 2 (Management's Discussion and Analysis)
 Structural interest rate risk management
 The effect of interest rate ""
 JPM 10-Q filed 2025-11-04, Part I, Item 2 (Management's Discussion and Analysis), accession 0001628280-25-048859, chars 250921-254776: ""Refer to the table on page 142 of JPMorganChase’s 2024 Form 10-K for a summary by LOB and Corporate identifying position""
-JPM 10-Q filed 2026-08-06, Part I, Item 2 (Management's Discussion and Analysis), accession 0001628280-26-054343, chars 251468-254939: ""The Firm performs sensitivity analyses of the assumptions used in earnings-at-risk scenarios, including with respect to """,,,
+JPM 10-Q filed 2026-08-06, Part I, Item 2 (Management's Discussion and Analysis), accession 0001628280-26-054343, chars 251468-254939: ""The Firm performs sensitivity analyses of the assumptions used in earnings-at-risk scenarios, including with respect to """,5,5,4
 qual-08-INTC,What does Intel's 2025 10-K say about its R&D and MG&A expenses and why they changed?,"- Total R&D and MG&A expenses were $18.4 billion in 2025, down 17% from 2024
 - R&D fell mainly from lower payroll after headcount reductions under the 2025 and 2024 Restructuring Plans
 - Intel expects these expenses to decrease further in 2026, helped by the Altera divestiture","**Totals:** Intel's 2025 10-K (filed Jan 2026) reports combined R&D and MG&A expenses of $18.4 billion for 2025, down 17% from 2024 [^1]. That was 34.8% of revenue in 2025 against 41.5% in 2024 [^1].
@@ -130,7 +130,7 @@ Higher incentive-based cash compensation of $418 million partly offset these red
 **Outlook:** Management expects total R&D and MG&A to fall again in 2026 relative to recent periods. It cites the restructuring plans, other cost-reduction measures and the Altera divestiture [^1].
 
 The MG&A excerpt was cut off after the share-based compensation point. I can't confirm from it whether the filing mentions an incentive-compensation offset for MG&A, as it does for R&D.","INTC 10-K filed 2026-01-23, Item 7 (Management's Discussion and Analysis), accession 0000050863-26-000011, chars 132060-135444: ""Consolidated R&D and MG&A Expenses
-Total R&D and MG&A expenses for 2025 were $18.4 billion, down 17% compared to 2024. T""",,,
+Total R&D and MG&A expenses for 2025 were $18.4 billion, down 17% compared to 2024. T""",5,5,4
 qual-09-AMD,What does AMD's fiscal 2025 MD&A say about its Data Center and AI GPU business?,"- Accelerating growth in the Data Center segment was a priority in 2025
 - Demand for Instinct MI350X Series GPUs was strong from hyperscalers, OEMs and ODMs
 - AMD committed to an annual cadence of AI GPU product launches","Based on the FY2025 10-K MD&A (filed 2026-02-04):
@@ -145,7 +145,7 @@ Not retrieved: the Data Center segment revenue figure and growth rate. The excer
 AMD 10-K filed 2026-02-04, Item 7 (Management's Discussion and Analysis), accession 0000002488-26-000018, chars 212567-217141: ""In October 2025, we entered into a product purchase agreement with OpenAI OpCo, LLC, (OpenAI) to deploy 6 gigawatts of A""
 AMD 10-K filed 2026-02-04, Item 7 (Management's Discussion and Analysis), accession 0000002488-26-000018, chars 227889-231662: ""Data Center operating income was $3.6 billion in 2025, compared to operating income of $3.5 billion in 2024. The increas""
 AMD 10-K filed 2026-02-04, Item 7 (Management's Discussion and Analysis), accession 0000002488-26-000018, chars 238928-242725: ""Operating Activities
-Our working capital cash inflows and outflows from operations consist primarily of cash collections""",,,
+Our working capital cash inflows and outflows from operations consist primarily of cash collections""",5,5,5
 qual-10-AVGO,Why did Broadcom's segment revenues change in fiscal 2024?,"- Infrastructure software revenue rose 181% to about $21.5 billion, primarily from VMware
 - Semiconductor solutions revenue rose 7% on AI networking demand
 - Lower broadband and server storage demand partly offset semiconductor growth","In fiscal 2024 total net revenue rose 44% to $51,574 million from $35,819 million [^1]. The change by segment, in millions of dollars:
@@ -158,7 +158,7 @@ qual-10-AVGO,Why did Broadcom's segment revenues change in fiscal 2024?,"- Infra
 - **Semiconductor solutions:** Broadcom attributes the increase to strong demand for networking products, mainly AI networking products. Lower demand for broadband and server storage products partly offset it [^1].
 - **Infrastructure software:** Broadcom attributes the increase primarily to contributions from VMware [^1]. The filing's gross margin discussion also refers to the VMware Merger [^1].","AVGO 10-K filed 2024-12-20, Item 7 (Management's Discussion and Analysis), accession 0001730168-24-000139, chars 194985-198912: ""Net Revenue by Segment | November 3, 2024 | October 29, 2023 | $ Change | % Change
 (In millions, except percentages)
-Sem""",,,
+Sem""",5,5,5
 qual-11-QCOM,What risks does Qualcomm's 10-K describe about depending on a small number of significant customers?,"- Losing a significant customer or reduced purchases could harm results
 - Customers may switch to their own integrated circuits or competitors' products
 - Engineering work on customer specifications may not lead to purchase commitments and can create non-recoverable costs","Qualcomm's most recent 10-K, in its ""Risks Related to Revenue and Customer Concentration"" section, says it derives a significant portion of its revenues from a small number of mobile handset customers and licensees. It adds that this is particularly true of their sales of premium-tier handsets. If those revenues fall or their timing fluctuates, the filing says the business and results of operations could be negatively affected [^1].
@@ -172,7 +172,7 @@ Risk Facto""
 QCOM 10-K filed 2024-11-06, Item 1A (Risk Factors), accession 0000804328-24-000075, chars 88644-92792: ""Item 1A. Risk Factors
 You should consider each of the following factors in evaluating our business and our prospects, an""
 QCOM 10-K filed 2025-11-05, Item 1A (Risk Factors), accession 0000804328-25-000085, chars 71610-76148: ""Item 1A. Risk Factors
-You should consider each of the following factors in evaluating our business and our prospects, an""",,,
+You should consider each of the following factors in evaluating our business and our prospects, an""",5,4,4
 qual-12-TXN,"What does Texas Instruments describe as the best measure of its progress, and what is its strategy built on?","- The best metric is growth of free cash flow per share over the long term
 - The strategy has three elements, starting with a business model focused on analog and embedded processing
 - Four sustainable competitive advantages, including a strong manufacturing and technology foundation that lowers costs and gives supply chain control","**Best measure of progress:** TI says its objective, and ""the best metric for owners to measure our progress,"" is the growth of free cash flow per share over the long term [^1].
@@ -192,7 +192,7 @@ Overview
 We design and man""
 TXN 10-K filed 2024-02-02, Item 7 (Management's Discussion and Analysis), accession 0000097476-24-000007, chars 63129-67285: ""ITEM 7. Management’s discussion and analysis of financial condition and results of operations
 Overview
-We design and man""",,,
+We design and man""",5,5,4
 qual-13-MU,How does Micron's fiscal 2025 MD&A describe industry conditions?,"- AI-driven demand is accelerating and outpacing industry supply
 - DRAM pricing, volumes and margins improved substantially compared with 2024
 - Micron's fiscal year is the 52- or 53-week period ending the Thursday closest to August 31","Micron's fiscal 2025 10-K (filed 2025-10-03) MD&A ""Industry Conditions"" says:
@@ -206,7 +206,7 @@ This discussion should be ""
 MU 10-K filed 2025-10-03, Item 7 (Management's Discussion and Analysis), accession 0000723125-25-000028, chars 194932-198234: ""Provision to write down inventory to NRV | $— | $— | $(1,831)
 Lower costs from sale of inventory written down in prior p""
 MU 10-K filed 2024-10-04, Item 7 (Management's Discussion and Analysis), accession 0000723125-24-000027, chars 175080-179613: ""ITEM 7. MANAGEMENT’S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION AND RESULTS OF OPERATIONS
-This discussion should be """,,,
+This discussion should be """,5,4,4
 qual-14-ADI,Why did Analog Devices' revenue decline in fiscal 2024?,"- Revenue fell 23% on weaker macroeconomic trends
 - The decline was most pronounced in Industrial as customers reduced inventory
 - Communications fell on infrastructure deployment timing; Automotive and Consumer declined less","ADI's revenue fell 23% in fiscal 2024, from $12,305.5M to $9,427.2M [^1][^2]. Computed growth was -23.4% [^2].
@@ -218,7 +218,7 @@ Management attributed the decline ""primarily"" to weaker macroeconomic trends [
 
 Fiscal 2024 had 53 weeks against 52 in fiscal 2023, so the decline came despite an extra week [^3].","ADI 10-K filed 2024-11-26, Item 7 (Management's Discussion and Analysis), accession 0000006281-24-000204, chars 145288-148682: ""Revenue decreased 23% in fiscal 2024 as compared to fiscal 2023 primarily as a result of weaker macroeconomic trends. Th""
 ADI revenue growth FY2023-FY2024 = -0.2339094614 ratio; (current - prior) / prior; from us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax 2023-10-29..2024-11-02 [0000006281-25-000153], us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax 2022-10-30..2023-10-28 [0000006281-25-000153]
-ADI 10-K filed 2024-11-26, Item 7 (Management's Discussion and Analysis), accession 0000006281-24-000204, chars 142631-145753: ""ITEM 7. MANAGEMENT’S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION AND RESULTS OF OPERATIONS (all tabular amounts in th""",,,
+ADI 10-K filed 2024-11-26, Item 7 (Management's Discussion and Analysis), accession 0000006281-24-000204, chars 142631-145753: ""ITEM 7. MANAGEMENT’S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION AND RESULTS OF OPERATIONS (all tabular amounts in th""",5,5,5
 qual-15-ORCL,How did Oracle's revenue by offering change in fiscal 2024?,"- Cloud services revenue grew 25% to about $19.8 billion
 - License support revenue grew about 1%
 - Cloud license and on-premise license revenue fell 12%
@@ -240,7 +240,7 @@ ORCL 10-K filed 2024-06-20, Item 7 (Management's Discussion and Analysis), acces
 Total Margin % | 64% | 64%
 Americas | 64% | 63%
 EMEA | 24% | 24%
-Asia Pacific""",,,
+Asia Pacific""",5,5,4
 qual-16-CRM,How does Salesforce's 10-K describe its Agentforce 360 Platform?,"- It lets companies build workflows, applications and AI agents on a single platform
 - It offers no-code and low-code development tools
 - A built-in Trust Layer sets guardrails on what AI agents do with customer data
@@ -259,7 +259,7 @@ Overview
 Salesforce, Inc. (“Salesforce,” the “Company,” “we” or “our”) is a global leader in customer r""
 CRM 10-K filed 2026-03-02, Item 1 (Business), accession 0001108524-26-000060, chars 16493-20652: ""Agentforce 360 Platform, Slack and Other. The Agentforce 360 Platform enables companies of all industries, sizes, and lo""
 CRM 10-K filed 2026-03-02, Item 1 (Business), accession 0001108524-26-000060, chars 20653-25302: ""Agentforce. Agentforce enables customers to build, deploy, and manage enterprise-grade, autonomous AI agents at scale, e""
-CRM 10-K filed 2026-03-02, Item 1 (Business), accession 0001108524-26-000060, chars 25303-29614: ""Analytics. Our analytics offerings, including Tableau, provide advanced, end-to-end solutions that turn data into insigh""",,,
+CRM 10-K filed 2026-03-02, Item 1 (Business), accession 0001108524-26-000060, chars 25303-29614: ""Analytics. Our analytics offerings, including Tableau, provide advanced, end-to-end solutions that turn data into insigh""",4,5,5
 qual-17-ADBE,How does Adobe's 10-K describe the competitive risks it faces?,"- Its markets are rapidly evolving and intensely competitive, and competition is expected to intensify
 - Competitors range from large diversified companies with big resources to small specialized firms
 - Competitors may develop or acquire similar products that win faster acceptance","Adobe's most recent 10-K (filed 2026-01-15) treats competition as a standalone risk factor. It says Adobe participates in ""rapidly evolving and intensely competitive markets"" and that if it does not compete effectively, its ""business and financial results could materially suffer."" [^1]
@@ -273,7 +273,7 @@ The 2026 filing adds ""AI or cloud-native companies"" and ""new entrants"" to th
 ADBE 10-K filed 2025-01-13, Item 1A (Risk Factors), accession 0000796343-25-000004, chars 107109-110012: ""We participate in rapidly evolving and intensely competitive markets, and, if we do not compete effectively, our operati""
 ADBE 10-K filed 2026-01-15, Item 1A (Risk Factors), accession 0000796343-26-000003, chars 71056-74007: ""ITEM 1A. RISK FACTORS
 As previously discussed, our actual results could differ materially from our forward-looking state""
-ADBE 10-K filed 2024-01-17, Item 1A (Risk Factors), accession 0000796343-24-000006, chars 99351-103588: ""liability. In addition, new competition regulation on AI development and deployment could impose new requirements on our""",,,
+ADBE 10-K filed 2024-01-17, Item 1A (Risk Factors), accession 0000796343-24-000006, chars 99351-103588: ""liability. In addition, new competition regulation on AI development and deployment could impose new requirements on our""",5,5,4
 qual-18-NOW,"Why did ServiceNow's cost of subscription revenues rise in 2024, and what happened to its gross margin?","- Cost of subscription revenues rose $336 million, from headcount and costs to support subscription growth including regulated markets
 - Data center capacity expansion costs rose about $85 million
 - Subscription gross margin held at 82%; total gross profit grew 23%","**Why the cost rose:** Cost of subscription revenues increased by $336 million in 2024 (+21%) [^1]. Management attributed this mainly to higher headcount and higher costs to support subscription growth, including support for customers in regulated markets [^1]. Two items drove most of it:
@@ -291,7 +291,7 @@ Total cost of revenues | $2,287 |""
 NOW gross_profit = 8697000000 USD (us-gaap:GrossProfit, 2024-01-01..2024-12-31), 10-K accession 0001373715-26-000007, fact 154447
 NOW gross_profit = 7050000000 USD (us-gaap:GrossProfit, 2023-01-01..2023-12-31), 10-K accession 0001373715-26-000007, fact 154435
 NOW gross_margin FY2024 = 0.7917880554 ratio; NOW gross_profit FY2024 / revenue; from us-gaap:GrossProfit 2024-01-01..2024-12-31 [0001373715-26-000007], us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax 2024-01-01..2024-12-31 [0001373715-26-000007]
-NOW gross_margin FY2023 = 0.7858655668 ratio; NOW gross_profit FY2023 / revenue; from us-gaap:GrossProfit 2023-01-01..2023-12-31 [0001373715-26-000007], us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax 2023-01-01..2023-12-31 [0001373715-26-000007]",,,
+NOW gross_margin FY2023 = 0.7858655668 ratio; NOW gross_profit FY2023 / revenue; from us-gaap:GrossProfit 2023-01-01..2023-12-31 [0001373715-26-000007], us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax 2023-01-01..2023-12-31 [0001373715-26-000007]",5,5,5
 qual-19-INTU,What does Intuit's fiscal 2026 10-K say about its cash and investments?,"- Cash, cash equivalents and investments were $7.2 billion at July 31, 2026
 - That was up $2.6 billion from July 31, 2025, driven by cash from operations, partly offset by financing and investing
 - Intuit is assessing the effects of the OBBBA tax legislation on fiscal 2027 and beyond","**Headline:** At July 31, 2026, Intuit's cash, cash equivalents, and investments totaled $7.2 billion, up $2.6 billion from July 31, 2025 [^1]. The 10-K attributes the rise to cash from operations, partly offset by cash used in financing and investing activities [^1].
@@ -322,7 +322,7 @@ The following table summarizes financial assets that ""
 INTU 10-K filed 2026-09-09, Item 8 (Financial Statements and Supplementary Data), accession 0000896878-26-000037, chars 259191-262315: ""Other | (7) | (1) | (2)
 Net cash used in financing activities | (7,689) | (1,510) | (397)
 Effect of exchange rates on ca""
-INTU 10-K filed 2026-09-09, Item 8 (Financial Statements and Supplementary Data), accession 0000896878-26-000037, chars 316492-320172: ""Financial liabilities whose fair values we measure using Level 2 inputs consist of senior unsecured notes. See Note 7, “""",,,
+INTU 10-K filed 2026-09-09, Item 8 (Financial Statements and Supplementary Data), accession 0000896878-26-000037, chars 316492-320172: ""Financial liabilities whose fair values we measure using Level 2 inputs consist of senior unsecured notes. See Note 7, “""",5,4,5
 qual-20-WDAY,What risks does Workday's 10-K describe from using open source AI models?,"- Open source AI models may be trained on data of uncertain provenance, including copyrighted or confidential information
 - This could lead to copyright infringement or other claims
 - Open source AI components can be subject to data poisoning and other security vulnerabilities","Workday's latest 10-K (filed 2026-03-06) says its use of and investment in open source AI models and platforms create ""distinct and significant risks"" beyond licensing compliance [^1]:
@@ -333,4 +333,4 @@ qual-20-WDAY,What risks does Workday's 10-K describe from using open source AI m
 Related risk factors cover third-party IP suits, with possible indemnification of customers, damages or product changes [^2]. They also cover cybersecurity threats aimed at supply-chain parties, including open-source software maintainers [^3].","WDAY 10-K filed 2026-03-06, Item 1A (Risk Factors), accession 0001327811-26-000014, chars 129287-133486: ""Beyond licensing compliance, our use of and investment in open source AI models and platforms create distinct and signif""
 WDAY 10-K filed 2026-03-06, Item 1A (Risk Factors), accession 0001327811-26-000014, chars 125124-129286: ""We may be sued by third parties for alleged infringement of their proprietary rights.
 There is considerable patent and o""
-WDAY 10-K filed 2026-03-06, Item 1A (Risk Factors), accession 0001327811-26-000014, chars 106480-110722: ""Cybersecurity threats and attacks are often targeted at companies such as ours and may take a variety of forms ranging f""",,,
+WDAY 10-K filed 2026-03-06, Item 1A (Risk Factors), accession 0001327811-26-000014, chars 106480-110722: ""Cybersecurity threats and attacks are often targeted at companies such as ours and may take a variety of forms ranging f""",5,5,5

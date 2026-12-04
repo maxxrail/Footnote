@@ -5,7 +5,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- The LLM judge is told which citations cover each sentence (a marker that ends its paragraph or
+  bullet, a list's lead-in) and sees each passage once, up to 6,000 characters (ADR 0009).
+  Agreement with the human labels went from 40% to 55% on pass/fail. New live baseline (also
+  applying grader fixes #2 and #7): 90.6% overall (was 87.9%), qualitative 30.0% (was 6.9%);
+  ablations re-run. The CI smoke recording
+  was re-recorded and its floors raised (95.0% overall).
+
 ### Added
+- `python -m analyst.evals.human_labels rejudge`: re-score the labeled answers with the current
+  judge prompt.
+- Judge agreement on the 20 human labels (Part 5): grounded is where the judge and a person differ
+  (15% exact, judge never higher); correct and complete agree closely. See PROGRESS.md.
 - Deployed on Render: <https://footnote-vau6.onrender.com>. The Playwright smoke test passes against it; the README's
   "Try it" line links to it.
 
