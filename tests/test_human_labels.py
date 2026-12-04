@@ -9,7 +9,8 @@ from typing import Any
 
 import pytest
 
-from analyst.evals.human_labels import agreement, make, read_sheet
+from analyst.evals.graders import JudgeResult
+from analyst.evals.human_labels import agreement, make, read_sheet, rejudge
 
 
 def results_file(tmp_path: Path) -> Path:
@@ -92,3 +93,36 @@ def test_read_sheet_skips_blank_rows_and_checks_range(tmp_path: Path) -> None:
         csv.writer(f).writerow(["c", "", "", "", "", "9", "1", "1"])
     with pytest.raises(ValueError, match="1-5"):
         read_sheet(sheet)
+
+
+class _Judge:
+    model = "fake"
+
+    def __init__(self) -> None:
+        self.prompts: list[str] = []
+
+    def score(self, prompt: str) -> tuple[JudgeResult, object]:
+        self.prompts.append(prompt)
+        return JudgeResult(
+            correct=5, complete=4, grounded=5, unsupported_sentences=[2], rationale="r"
+        ), None
+
+
+def test_rejudge_keeps_the_first_judge_and_uses_the_current_prompt() -> None:
+    rec: dict[str, Any] = {
+        "id": "qual-01",
+        "question": "Q?",
+        "key_points": ["k1"],
+        "answer": "Lead [^1]:\n- item one.",
+        "citations": ["CHIP revenue = 1500000000 USD (us-gaap:Revenues, FY2025)"],
+        "judge": {"correct": 4, "complete": 4, "grounded": 2},
+        "human": {"correct": 5, "complete": 4, "grounded": 5},
+    }
+    judge = _Judge()
+    rejudge(None, [rec], judge)  # type: ignore[arg-type]  # no filing span: no DB read
+    assert rec["judge_v1"] == {"correct": 4, "complete": 4, "grounded": 2}
+    assert rec["judge"] == {"correct": 5, "complete": 4, "grounded": 5}
+    assert rec["judge_unsupported"] == [2]
+    assert "covered by [^1] (from its list's lead-in)" in judge.prompts[0]
+    rejudge(None, [rec], judge)  # type: ignore[arg-type]
+    assert rec["judge_v1"] == {"correct": 4, "complete": 4, "grounded": 2}  # kept once

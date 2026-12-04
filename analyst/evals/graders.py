@@ -39,7 +39,7 @@ from analyst.evals.datasets import Item
 from analyst.retrieval.citation import Citation, resolve, verify
 
 REL_TOL = Decimal("0.005")
-PASSAGE_CHARS = 3000  # of each cited passage, shown to the judge
+PASSAGE_CHARS = 6000  # of each cited passage, shown to the judge (chunks run to ~4,700)
 SPLIT = SENTENCE  # the post-check's splitter: answers are graded sentence by sentence
 
 
@@ -181,12 +181,128 @@ def has_numbers(text: str) -> bool:
     return bool(_figures(blank_list_numbers(text), figures_only=True))
 
 
+_LIST_ITEM = re.compile(r"^[ \t]*(?:[-*•][ \t]|\d+[.)][ \t]|\|)")
+_LEAD_IN = re.compile(r":\s*(?:\[\^\d+\]\s*)*[*_]*\.?\s*$")  # "...has three elements [^2]:"
+_TABLE_RULE = re.compile(r"^\s*\|[\s:|-]+\|\s*$")  # |---|---|
+# "# Title", "**Title**", "**Title:**"; not "**A whole sentence.**", which makes a claim
+_HEADING = re.compile(r"^\s*(?:#+\s+.*[^.!?\s]|\*\*[^*]*[^*.!?]\*\*|__[^_]*[^_.!?]__)\s*$")
+
+
+def _sentence_lines(text: str) -> list[tuple[str, list[int], int]]:
+    """(sentence, its [^n] markers, the line it is on). The splitter breaks at every
+    newline, so a sentence never spans two lines."""
+    blanked = blank_list_numbers(text)
+    out, start = [], 0
+    for m in [*SPLIT.finditer(blanked), None]:
+        end = m.start() if m else len(blanked)
+        sent = blanked[start:end]
+        if sent.strip():
+            line = blanked.count("\n", 0, start + len(sent) - len(sent.lstrip()))
+            out.append((sent.strip(), [int(x) for x in MARKER.findall(sent)], line))
+        if m:
+            start = m.end()
+    return out
+
+
+def _list_kind(line: str) -> tuple[str, int] | None:
+    """("table" or "item", indent) for a list item or table row, else None."""
+    if not _LIST_ITEM.match(line):
+        return None
+    body = line.lstrip()
+    return ("table" if body.startswith("|") else "item", len(line) - len(body))
+
+
+def _lead_in_line(lines: list[str], ln: int) -> int | None:
+    """The line that introduces the list item on line `ln`, or None."""
+    kind, indent = _list_kind(lines[ln]) or ("", 0)
+    up, crossed_blank = ln - 1, False
+    while up >= 0:
+        if not lines[up].strip():
+            crossed_blank = True
+            up -= 1
+            continue
+        k = _list_kind(lines[up])
+        if k is None:
+            return up
+        if crossed_blank or k[0] != kind:
+            return None  # a separate list above: not ours
+        if k[1] < indent:
+            return up  # the parent item of a nested list
+        up -= 1
+    return None
+
+
 def sentences(text: str) -> list[tuple[str, list[int]]]:
     """(sentence, its [^n] markers) for each sentence, table row or list item."""
+    return [(sent, refs) for sent, refs, _ in _sentence_lines(text)]
+
+
+def covering_refs(text: str) -> list[tuple[str, list[int], str]]:
+    """(sentence, the citations that cover it, how) for each sentence of `sentences()`.
+
+    Writers put one marker at the end of a paragraph or bullet for all of it, and cite a
+    list once on its lead-in line. A reader takes those as covering the unmarked
+    sentences, and so does the judge (20 human labels: the judge's grounded score was
+    lower on 17 of 20 answers, mostly for exactly these sentences). `how` is:
+    - "own": the sentence's own markers;
+    - "line": the nearest marked sentence on the same line, after it first, else before;
+    - "lead-in": a list item or table row with no marker anywhere on its line takes the
+      markers of its lead-in's last sentence, if that sentence ends with a colon. The
+      lead-in is found by walking up through items of the same list (same kind, same
+      indent); a less-indented item is the parent of a nested list and is its lead-in.
+      The walk stops at a blank line between two list items and at a different kind of
+      list (table vs bullets), so a list never inherits from an earlier, separate one;
+    - "list": a lead-in sentence ending with a colon, with no marker of its own, takes the
+      markers of the list or table it introduces;
+    - "structure": a heading (a markdown heading or a bold line that isn't a sentence),
+      or a table header or separator row: no claim;
+    - "": nothing covers it.
+    The post-check and the number check in `citation_valid` still use own markers only.
+    """
+    sents = _sentence_lines(text)
+    lines = text.split("\n")
+    by_line: dict[int, list[int]] = {}
+    for i, (_, _, ln) in enumerate(sents):
+        by_line.setdefault(ln, []).append(i)
     out = []
-    for sent in SPLIT.split(blank_list_numbers(text)):
-        if sent.strip():
-            out.append((sent.strip(), [int(m) for m in MARKER.findall(sent)]))
+    for i, (sent, refs, ln) in enumerate(sents):
+        if refs:
+            out.append((sent, refs, "own"))
+            continue
+        if _TABLE_RULE.match(lines[ln]) or (
+            _LIST_ITEM.match(lines[ln])
+            and lines[ln].lstrip().startswith("|")
+            and ln + 1 < len(lines)
+            and _TABLE_RULE.match(lines[ln + 1])
+        ):
+            out.append((sent, [], "structure"))
+            continue
+        same = by_line[ln]
+        after = [j for j in same if j > i and sents[j][1]]
+        before = [j for j in reversed(same) if j < i and sents[j][1]]
+        if after or before:
+            out.append((sent, sents[(after or before)[0]][1], "line"))
+            continue
+        if _LIST_ITEM.match(lines[ln]):
+            up = _lead_in_line(lines, ln)
+            last = by_line.get(up, [])[-1:] if up is not None else []
+            lead: list[int] = []
+            if last and _LEAD_IN.search(sents[last[0]][0]):
+                lead = sorted(set(sents[last[0]][1]))
+            out.append((sent, lead, "lead-in" if lead else ""))
+            continue
+        below: set[int] = set()
+        if i == by_line[ln][-1] and _LEAD_IN.search(sent):
+            down = ln + 1
+            while down < len(lines) and not lines[down].strip():
+                down += 1
+            while down < len(lines) and _LIST_ITEM.match(lines[down]):
+                below |= {r for j in by_line.get(down, []) for r in sents[j][1]}
+                down += 1
+        if below:
+            out.append((sent, sorted(below), "list"))
+        else:
+            out.append((sent, [], "structure" if _HEADING.match(lines[ln]) else ""))
     return out
 
 
@@ -261,23 +377,55 @@ JUDGE_SYSTEM = """You grade answers from a financial analyst agent against a gol
 Score three things from 1 (bad) to 5 (fully meets):
 - correct: the answer's facts agree with the gold key points and contain no errors.
 - complete: the answer covers the gold key points (wording may differ).
-- grounded: each sentence is supported by the passages it cites (shown under each sentence).
-List the 1-based indexes of sentences whose cited passages do not support them. A sentence
-with no citation and a factual claim is unsupported. Be strict and literal; don't reward
-length."""
+- grounded: each sentence is supported by the passages that cover it.
+The cited passages are listed once, by marker. Each answer sentence is followed by the
+markers that cover it: its own, or, when it has none, the marker that ends its paragraph or
+bullet, the one on the lead-in line of its list, or (for a lead-in) those of the list it
+introduces. A reader takes those as covering it, and so do you: judge the sentence against
+those passages. A sentence with a factual claim and no covering marker is unsupported;
+headings, table headers and connectors make no claim. List the 1-based indexes of
+sentences that their covering passages do not support. Be strict and literal about
+content; don't reward length."""
 
 
 def judge_prompt(s: Session, item: Item, answer: Answer) -> str:
-    lines = [f"Question: {item.question}", "", "Gold key points:"]
-    lines += [f"- {k}" for k in item.key_points]
-    lines += ["", "Answer, one sentence per line, each followed by the passages it cites:"]
-    for i, (sent, refs) in enumerate(sentences(answer.text), 1):
+    return build_judge_prompt(
+        item.question,
+        item.key_points,
+        answer.text,
+        [_source_text(s, c) for c in answer.citations],
+    )
+
+
+_HOW = {
+    "line": "its paragraph or bullet",
+    "lead-in": "its list's lead-in",
+    "list": "the list it introduces",
+}
+
+
+def build_judge_prompt(
+    question: str, key_points: Sequence[str], text: str, passages: Sequence[str]
+) -> str:
+    """The judge's prompt, from the answer text and each citation's source text in
+    marker order. Separate from `judge_prompt` so stored answers can be re-judged."""
+    lines = [f"Question: {question}", "", "Gold key points:"]
+    lines += [f"- {k}" for k in key_points]
+    lines += ["", "Cited passages:"]
+    for n, p in enumerate(passages, 1):
+        lines.append(f"[^{n}]: {p[:PASSAGE_CHARS]}")
+    lines += ["", "Answer, one sentence per line, each followed by the markers that cover it:"]
+    for i, (sent, refs, how) in enumerate(covering_refs(text), 1):
         lines.append(f"[{i}] {sent}")
-        for r in refs:
-            if 0 < r <= len(answer.citations):
-                lines.append(
-                    f"    cites [^{r}]: {_source_text(s, answer.citations[r - 1])[:PASSAGE_CHARS]}"
-                )
+        valid = [r for r in refs if 0 < r <= len(passages)]
+        if valid:
+            marks = ", ".join(f"[^{r}]" for r in valid)
+            src = f" (from {_HOW[how]})" if how in _HOW else ""
+            lines.append(f"    covered by {marks}{src}")
+        elif how == "structure":
+            lines.append("    heading or table header: no claim")
+        else:
+            lines.append("    covered by: none")
     return "\n".join(lines)
 
 

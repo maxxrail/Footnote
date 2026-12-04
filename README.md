@@ -147,15 +147,16 @@ To deploy your own copy online, see [docs/DEPLOY.md](docs/DEPLOY.md).
 
 | Metric | Value |
 |---|---|
-| **Overall accuracy** (an answer passes only if it is right **and** its citations are valid) | **87.9%** |
+| **Overall accuracy** (an answer passes only if it is right **and** its citations are valid) | **90.6%** |
 | Numeric questions (179, gold from XBRL via tested Python): right and cited | 100.0% |
 | Should-refuse questions (15): refused, no invented figures | 100.0% |
-| Qualitative (29): judge says correct and grounded **and** every citation checks out | 6.9% (41.4% on the judge alone) |
+| Qualitative (30): judge says correct and grounded **and** every citation checks out | 30.0% (70.0% on the judge alone) |
 | Citations that resolve to their exact source text | 100.0% |
-| Latency p50 / p95; cost per question | 3.6 s / 13.6 s; $0.014 |
+| Latency p50 / p95; cost per question | 4.4 s / 15.1 s; $0.013 |
 
-The qualitative number is low on purpose: the grader fails an answer for a single uncited
-sentence. See [what fails and what I'd do about it](#three-failures-and-what-id-do-about-them),
+The qualitative number is strict on purpose: the grader fails an answer for a single
+unsupported sentence. The judge was checked against 20 human labels and adjusted to read
+citations the way a person does ([ADR 0009](docs/adr/0009-judge-citation-coverage.md)). See [what fails and what I'd do about it](#three-failures-and-what-id-do-about-them),
 and the [ablations](#ablations) for what each component buys.
 
 ## How it works
@@ -453,23 +454,24 @@ The runner is `uv run python -m analyst.evals.run --dataset all --concurrency 4`
 
 ### Results
 
-Live run on the full 25-company corpus with `claude-sonnet-5-5` (agent and judge), 2026-12-01.
+Live run on the full 25-company corpus with `claude-sonnet-5-5` (agent and judge), 2026-12-03,
+with the judge from [ADR 0009](docs/adr/0009-judge-citation-coverage.md).
 The full summary is in [`evals/baseline/summary.md`](evals/baseline/summary.md).
 
 | Metric | Value |
 |---|---|
-| **Overall accuracy** (223 graded, 1 judge error) | **87.9%** |
+| **Overall accuracy** (224 graded) | **90.6%** |
 | Numeric accuracy: right and cited (179 items) | 100.0% |
 | Refusals: refused when it should, with any figures cited (15 items) | 100.0% |
 | Refusal precision / recall | 100.0% / 100.0% |
-| **Qualitative pass: judge correct and grounded ≥ 4, and citations valid** (29) | **6.9%** (2/29) |
-| Qualitative pass on the judge alone, before the citation check | 41.4% (12/29) |
-| Judge means: correct / complete / grounded (1-5) | 4.59 / 4.72 / 3.48 |
-| Expected section cited (qualitative) | 100.0% |
-| Citation valid (answers whose citations all resolve and support them) | 87.0% |
+| **Qualitative pass: judge correct and grounded ≥ 4, and citations valid** (30) | **30.0%** (9/30) |
+| Qualitative pass on the judge alone, before the citation check | 70.0% (21/30) |
+| Judge means: correct / complete / grounded (1-5) | 4.5 / 4.57 / 3.93 |
+| Expected section cited (qualitative) | 96.7% |
+| Citation valid (answers whose citations all resolve and support them) | 90.0% |
 | Citations that resolve | 100.0% |
-| Latency p50 / p95 | 3.63 s / 13.58 s |
-| Cost per query / total | $0.014 / $3.12 |
+| Latency p50 / p95 | 4.38 s / 15.12 s |
+| Cost per query / total | $0.013 / $2.83 |
 
 How to read these numbers:
 - **Numeric 100% is easy mode.** Each numeric question maps straight onto a tool that reads the
@@ -477,9 +479,17 @@ How to read these numbers:
   the metric, restate it) rather than reasoning. EV/Revenue gold even comes from the same tool
   path the agent calls. I spot-checked 10 answers by hand, across 7 of the 8 templates, and the
   grading was right in every case. The grader itself is mutation-checked.
-- **Qualitative is where the work is.** 27 of 29 qualitative answers fail the strict bar. In 26 of
-  those 27 the facts were right (judge correct ≥ 4). They fail because some sentences are uncited,
-  or are cited to a passage that doesn't support them. See the failures below.
+- **Qualitative is where the work is.** 21 of 30 qualitative answers fail the strict bar. In 19 of
+  those 21 the facts were right (judge correct ≥ 4). 12 pass the judge's scores but fail the
+  citation check, 11 of them on a single unsupported sentence (5 times the opening summary).
+  The section miss is PNC's acquisition-risk question, which also missed in an earlier run.
+- **The judge was checked against a person.** On 20 answers labeled by hand, the first judge agreed
+  on correct and complete but was far stricter on grounded (it passed 7 where the human passed 19),
+  because it ignored a citation placed at the end of a bullet or on a list's lead-in. The judge now
+  sees which citations cover each sentence; on the same 20 answers, pass/fail agreement went from
+  40% to 55%. The baseline moved from 6.9% to 30.0% qualitative, but that run is also a fresh
+  agent run and applies two earlier grader fixes, so not all of the move is the judge
+  ([ADR 0009](docs/adr/0009-judge-citation-coverage.md)).
 - **The first version of this table said 92.4%.** It passed qualitative answers on the judge's
   scores alone, even when `citation_valid` failed; the part-reviewer caught it. The same answers
   were regraded offline under the stricter rule.
@@ -487,8 +497,7 @@ How to read these numbers:
   - list numbering ("1.") was checked as a number;
   - a "(In millions)" table didn't support "$51,574 million".
 
-  The run predates storing citation objects, so those fixes couldn't be re-applied to it.
-  Citation validity here is a slight underestimate.
+  Both are applied in this run.
 
 ### Ablations
 
@@ -497,44 +506,41 @@ Each component was switched off on a fixed, stratified 60-item subset
 - 4 numeric items per template, 16 qualitative and 12 refusal items;
 - 26 tickers.
 
-The "none" row is the baseline run restricted to the same 60 ids. All four runs were regraded
-under the strict pass rule. Regenerate the table with `scripts/ablation_table.py`.
+The "none" row is the baseline run restricted to the same 60 ids. All four runs are from
+2026-12-03 with the ADR 0009 judge. Regenerate the table with `scripts/ablation_table.py`.
 
 | Ablation | Overall | Numeric | Qualitative pass | Judge-only pass | Expected section cited | Refusal recall | Refusal precision | Citation valid | p50 latency | $/query |
 |---|---|---|---|---|---|---|---|---|---|---|
-| none (full system) | 75.0% | 100.0% | 6.2% | 43.8% | 100.0% | 100.0% | 100.0% | 68.8% | 3.99 s | $0.0188 |
-| no filing search | 73.3% | 100.0% | 0.0% | 0.0% | 0.0% | 100.0% | 44.4% | 97.0% | 3.59 s | $0.0081 |
-| no number post-check | 63.3% | 81.2% | 0.0% | 37.5% | 100.0% | 100.0% | 100.0% | 54.2% | 3.49 s | $0.0146 |
-| vector-only retrieval | 73.3% | 100.0% | 0.0% | 50.0% | 93.8% | 100.0% | 100.0% | 66.7% | 3.99 s | $0.0193 |
+| none (full system) | 86.7% | 100.0% | 50.0% | 81.2% | 100.0% | 100.0% | 100.0% | 83.3% | 4.75 s | $0.0159 |
+| no filing search | 73.3% | 100.0% | 0.0% | 0.0% | 0.0% | 100.0% | 46.2% | 94.1% | 4.04 s | $0.0081 |
+| no number post-check | 66.7% | 78.1% | 18.8% | 81.2% | 100.0% | 100.0% | 100.0% | 58.3% | 4.36 s | $0.0125 |
+| vector-only retrieval | 81.7% | 100.0% | 31.2% | 62.5% | 93.8% | 100.0% | 100.0% | 77.1% | 4.82 s | $0.0171 |
 
 What each component buys:
 - **The number post-check is what keeps numbers cited.** Without it, numeric accuracy falls from
-  100% to 81.2%. The numbers were still right, but 6 of 32 headlines ended up in a sentence with
+  100% to 78.1%. The numbers were still right, but 7 of 32 headlines ended up in a sentence with
   no marker ("Apple's operating margin for fiscal 2026 was 33.0%." with the `[^1]` one sentence
-  later). Citation validity falls 14.6 points (68.8% → 54.2%).
+  later). Citation validity falls 25 points (83.3% → 58.3%).
 - **Filing search is what makes qualitative questions answerable at all.** Without it, the agent
-  refuses 15 of 16 qualitative questions instead of guessing. "Refuse rather than guess" holds,
-  but refusal precision falls to 44%. Citation validity reads 97% only because refused answers
-  are left out of that metric. The 33 answered items are mostly numeric, and for those only the
+  refuses 14 of 16 qualitative questions instead of guessing. "Refuse rather than guess" holds, but
+  refusal precision falls to 46%. Citation validity reads 94% only because refused answers are
+  left out of that metric; the answered items are mostly numeric, and for those only the
   headline number is checked.
-- **Hybrid vs vector-only retrieval: no measurable difference here.** Vector-only got one more
-  judge-only pass and missed one expected section. With 16 qualitative items, one item is
-  6.25 points, so the difference is noise. This matches Part 2, where hybrid and vector tied on the
-  held-out queries.
+- **Hybrid vs vector-only retrieval: hybrid is ahead here, on a small sample.** Hybrid passed 8
+  of 16 qualitative items, vector-only 5, and vector-only missed one expected section. One item
+  is 6.25 points, and the earlier run had them tied, so this is suggestive, not settled. Part 2
+  had them tied on the held-out queries.
 
 ### Three failures, and what I'd do about them
 
-1. **Uncited sentences.** Every qualitative failure has the judge flagging factual sentences
-   without a citation marker, or cited to a passage that doesn't support them. Usually it's an
-   opening summary, or a bulleted list under a cited lead-in. In TXN's strategy answer, the four competitive advantages are bullets whose source is
-   the passage cited one line above. The facts are right, but grounded is capped at 3. The
-   post-check only enforces markers on sentences with numbers (Part 3 decision).
-   *Fix:* extend the post-check to every factual sentence and bullet, keeping the existing
-   one-turn repair, and let a list inherit its lead-in's citation explicitly. The 20 human labels
-   show that much of this is the judge being stricter than a person: on grounded it scored lower
-   than the human on 17 of 20 answers and never higher (mean 1.05 points lower), and it passed 6
-   of 20 where the human passed 19. Its rationales flag sentences that sit under a cited bullet or
-   lead-in but carry no marker of their own; a reader takes the citation as covering them.
+1. **Uncited sentences.** Most qualitative failures have the judge flagging one factual sentence
+   without a covering citation, usually an opening summary ("PNC's risk factors say it grows in
+   part by acquiring…") written before the first marker. The post-check only enforces markers on
+   sentences with numbers (Part 3 decision).
+   *Fix:* extend the post-check to every factual sentence, keeping the existing one-turn repair.
+   The judge side is done: it now treats a marker at the end of a bullet, or on a list's lead-in,
+   as covering the sentences under it, as a reader does. Before that, it scored grounded lower
+   than a human on 17 of 20 answers and never higher (ADR 0009).
 2. **False "it isn't in the excerpt" claims.** Intel's R&D/MG&A answer says the MG&A passage
    "was cut off" and may not mention an offset, but the cited passage states it: "$118 million of
    higher incentive-based cash compensation". TXN's answer says the strategy's second element
