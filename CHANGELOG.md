@@ -1,9 +1,11 @@
 # Changelog
 
-All notable changes are listed here, one version per part.
+All notable changes are listed here: one version per part, then follow-up releases.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
+
+## [0.7.0] - 2026-12-08: Part 5 follow-ups, citations you can trust
 
 ### Changed
 - A filing citation from search or a workflow covers only the excerpt the model was shown, not
