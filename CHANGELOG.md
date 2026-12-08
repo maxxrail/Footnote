@@ -6,6 +6,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Judge agreement on the 20 human labels (Part 5): grounded is where the judge and a person differ
+  (15% exact, judge never higher); correct and complete agree closely. See PROGRESS.md.
 - Deployed on Render: <https://footnote-vau6.onrender.com>. The Playwright smoke test passes against it; the README's
   "Try it" line links to it.
 
