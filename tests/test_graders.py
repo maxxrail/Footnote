@@ -3,21 +3,26 @@ and the judge prompt (with a fake judge). No network, no LLM."""
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from sqlalchemy import select
 
 from analyst.agent.ask import describe
-from analyst.agent.citations import FactCitation
+from analyst.agent.citations import ComputedCitation, FactCitation
 from analyst.agent.loop import Answer, Trace
 from analyst.agent.postcheck import extract
 from analyst.agent.tools import ToolBox
+from analyst.db.models import Filing
 from analyst.evals.datasets import ExpectedSection, Item
 from analyst.evals.graders import (
+    JUDGE_SYSTEM,
     AnthropicJudge,
     JudgeResult,
+    _source_text,
     _span_supports,
     build_judge_prompt,
     citation_valid,
@@ -73,6 +78,13 @@ def fact(box: ToolBox, metric: str = "revenue", year: int = 2025) -> FactCitatio
     )
     c = box.refs[out["results"][0]["values"][0]["ref"]]
     assert isinstance(c, FactCitation)
+    return c
+
+
+def computed_citation(box: ToolBox) -> ComputedCitation:
+    out = json.loads(box.run("compute", {"metric": "growth", "tickers": ["CHIP"]}))
+    c = box.refs[out["results"][0]["ref"]]
+    assert isinstance(c, ComputedCitation)
     return c
 
 
@@ -439,9 +451,44 @@ def test_rejudge_passages_read_filing_spans_like_the_live_judge(
     assert isinstance(c, Citation)
     stored = describe(c)
     missing = stored.replace(c.accession, "0000000000-00-000000")
+    past_end = stored.replace(f"-{c.char_end}:", f"-{c.char_end + 10**8}:")
     with session_factory() as s:
-        got = passages(s, [stored, missing, "CHIP revenue = 1 USD"])
-        live = " ".join(resolve(c, s).split())
-    assert got[0] == live and len(live) > len(c.snippet[:120])
-    assert got[1] == "(span does not resolve)"
+        filing = s.scalars(select(Filing).where(Filing.accession == c.accession)).one()
+        filing.period_of_report = dt.date(2025, 12, 31)
+        s.flush()
+        got = passages(s, [stored, missing, "CHIP revenue = 1 USD", past_end])
+        live = _source_text(s, c)
+        text = " ".join(resolve(c, s).split())
+    assert "for the period ended 2025-12-31" in live
+    assert got[3].endswith("] (span does not resolve)")
+    # byte-identical to what the live judge sees: the citation's label, then the span
+    assert got[0] == live and live.endswith(text) and len(text) > len(c.snippet[:120])
+    assert live.startswith(f"[CHIP 10-K filed {c.filed_at}") and f"{c.section}" in live
+    assert got[1].endswith("] (span does not resolve)")
     assert got[2] == "CHIP revenue = 1 USD"
+
+
+def test_judge_passages_carry_the_filing_label_and_computed_inputs(
+    box: ToolBox, session_factory: SessionFactory
+) -> None:
+    """The judge can check 'NVIDIA's fiscal 2026 10-K (filed ...) says' against the label,
+    and a computed growth's dollar inputs against its inputs (ADR 0010)."""
+    out = json.loads(box.run("search_filings", {"query": "operating margin", "ticker": "CHIP"}))
+    c = box.refs[out["results"][0]["ref"]]
+    assert isinstance(c, Citation)
+    with session_factory() as s:
+        no_period = _source_text(s, c)
+        filing = s.scalars(select(Filing).where(Filing.accession == c.accession)).one()
+        filing.period_of_report = dt.date(2025, 12, 31)
+        s.flush()
+        text = _source_text(s, c)
+        computed = _source_text(s, computed_citation(box))
+    assert no_period.startswith(f"[CHIP 10-K filed {c.filed_at}, {c.section}")
+    assert text.startswith(
+        f"[CHIP 10-K filed {c.filed_at} for the period ended 2025-12-31, {c.section}"
+    )
+    cc = computed_citation(box)
+    assert all(f"{i.label} = {i.value}" in computed for i in cc.inputs) and cc.inputs
+    prompt = build_judge_prompt("Q?", ["k"], "X [^1].", [text])
+    assert f"[^1]: [CHIP 10-K filed {c.filed_at}" in prompt
+    assert "bracketed label" in JUDGE_SYSTEM

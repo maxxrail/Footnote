@@ -8,7 +8,7 @@
 | 2 | Filing search with citations (hybrid retrieval) | done (v0.2.0); check 3 waived by Maxx: hybrid 14/15 vs vector 15/15 on gold, tied 20/20 on held-out |
 | 3 | The analyst agent (tools, deterministic math, cited answers) | done (v0.3.0) |
 | 4 | Banker deliverables (comps → Excel, tearsheet, earnings brief) | done (v0.4.0); check 3 recalculated in LibreOffice, not Excel |
-| 5 | Evals (golden set, numeric + citation graders, CI gate) | done (v0.5.0); human labels and judge fix 2026-12-03 (ADR 0009): 90.6% overall, 30.0% qualitative |
+| 5 | Evals (golden set, numeric + citation graders, CI gate) | done (v0.5.0); human labels and judge fixes 2026-12-03 (ADR 0009, 0010): 91.5% overall, 36.7% qualitative |
 | 6 | Ship it (API, web UI, Docker, deploy, observability, demo) | done (v0.6.0); deployed on Render 2026-12-03 |
 
 ## Decisions
@@ -88,9 +88,12 @@
 - P5: Total live spend for Part 5 on 2026-12-01: $9.41 (Maxx's cap: $12). Breakdown: smoke $0.29 + $0.28, full $3.19 + $3.12, ablations $0.49 + $0.88 + $1.16.
 - P5 (2026-12-03): ADR 0009: the judge is told which citations cover each sentence (a marker ending its line, a list's colon lead-in, or for a lead-in the list it introduces; headings and table headers make no claim). Pass/fail agreement with the 20 human labels 40% → 55% (same answers, judge-only change). Baseline qualitative 6.9% → 30.0%, overall 87.9% → 90.6%; that also includes grader fixes #2/#7 and a fresh agent run, so it isn't all the judge.
 - P5 (2026-12-03): An agent prompt rule against retrieval commentary ("the excerpt cuts off") was tried and reverted: Intuit's revenue growth failed 3 of 3 with it (headline lost its marker) and passed 3 of 3 without. Not shipped.
-- P5 (2026-12-03): `scripts/mutation_check_part5.py`: 36/36 caught, 9 of them new for the coverage rules and `rejudge`. The part-reviewer's findings (bold sentences treated as headings, lists inheriting across a blank line or from a non-colon sentence, docs crediting the whole baseline move to the judge) were fixed; the narrowed rules change coverage for 1 of 87 stored judged answers (vector-only ADBE).
+- P5 (2026-12-03): `scripts/mutation_check_part5.py`: 36/36 caught at the time, 9 of them new for the coverage rules and `rejudge` (44/44 after ADR 0010, 8 new for the labels and `--rejudge`, including its part-reviewer fixes). The part-reviewer's findings (bold sentences treated as headings, lists inheriting across a blank line or from a non-colon sentence, docs crediting the whole baseline move to the judge) were fixed; the narrowed rules change coverage for 1 of 87 stored judged answers (vector-only ADBE).
 - P5 (2026-12-03): `python -m analyst.evals.human_labels rejudge` re-scores the labeled answers with the current judge prompt (~$0.30); the first judge's scores stay under `judge_v1`.
 - P5 (2026-12-03): Live spend about $9.30: rejudge 2 × ~$0.29, full runs $3.01 (reverted prompt) + $2.83, smoke recordings $0.26 + $0.25, ablations $0.49 + $0.75 + $1.03, re-asks $0.12.
+- P5 (2026-12-03): ADR 0010: the judge sees each citation's label (company, form, filing date, period of report, section) and a computed value's inputs. Human-label pass/fail agreement 55% → 70%, grounded within 1 point 90% → 100%. The baseline's stored answers re-judged with `--regrade --rejudge` (new; no agent calls): qualitative 30.0% → 36.7%, overall 90.6% → 91.5%. Ablations re-judged the same way, so every row uses one judge. Part-reviewer fixes: a failed judge call keeps that item's stored result instead of losing the run, a run saved without citation objects keeps its stored scores, and summaries now record `judge_model`.
+- P5 (2026-12-03): An agent prompt rule to cite the opening sentence was tried and reverted: over three runs each of the 30 qualitative items, flagged first sentences were 17 with it and 16 without; pass rates 46.7/30.0/26.7% vs 36.7/30.0/20.0% (means 34.4% vs 28.9%, within the noise; run directories listed in ADR 0010). The same agent on the same 30 questions ranges over ~17 points, so one run can't show a small qualitative gain.
+- P5 (2026-12-03, ADR 0010 work): live spend about $8.60: qualitative runs 5 × ~$1.35 (the sixth comparison run is the re-judged baseline), re-judges $0.30 (labels) + $0.45 (baseline) + $0.47 (trial) + $0.39 (ablations), smoke recording $0.24.
 
 - P6: ADR 0008: one small container; BGE on onnxruntime instead of torch (max diff 2.4e-7; 312 MiB after a question with its memory arena off, 410 with it on); API keys + per-key limits + a daily $ cap; the CI browser test runs the real image in replay mode.
 - P6: Routes are at the root as the spec names them (`/ask`, `/workflows`, ...). The UI uses hash routes (`#/workflows`), so the two never clash; the built UI is served at `/` by the same app.
@@ -692,7 +695,7 @@ gate passed
 ```
 The replayed values equal the `smoke@seed` thresholds exactly, so the thresholds are unchanged.
 
-**Re-run 2026-12-03 with the ADR 0009 judge (now the committed baseline):**
+**Re-run 2026-12-03 with the ADR 0009 judge (superseded by the re-judge below):**
 ```
 # Eval summary: all on the full corpus (dataset 2026-12-01.1, ablation none, model claude-sonnet-5-5)
 224 graded, 0 skipped, 0 errors, of 224 items.
@@ -719,6 +722,31 @@ Ablations re-run on the same 60 ids (`scripts/ablation_table.py`):
 Smoke re-recorded on a fresh `analyst_seed` (same seed counts as CI: facts 6672, chunks 1022),
 then replayed offline with an invalid key: 95.0% overall, qualitative 66.7%, citation valid
 93.3%, `gate passed`. The `smoke@seed` floors were raised to those values.
+
+**Same answers re-judged with the ADR 0010 judge (now the committed baseline):**
+`uv run python -m analyst.evals.run --regrade evals/results/20261203-194136-all-none --rejudge`
+($0.45, no agent calls):
+```
+| **Overall accuracy** | **91.5%** |
+| Numeric accuracy (headline within 0.5% or rounding, and cited) | 100.0% |
+| Qualitative pass (judge correct and grounded >= 4, and citations valid) | 36.7% |
+| Qualitative judge means (correct / complete / grounded, 1-5) | 4.63 / 4.57 / 4.17 |
+| Expected section cited (qualitative) | 96.7% |
+| Refusal accuracy (should-refuse items; any figures stated are cited) | 100.0% |
+| Refusal precision / recall | 100.0% / 100.0% |
+| Citation valid (answers whose citations resolve and support them) | 90.9% |
+| Citations that resolve | 100.0% |
+```
+Ablations re-judged the same way:
+| Ablation | Overall | Numeric | Qualitative pass | Judge-only pass | Expected section cited | Refusal recall | Refusal precision | Citation valid | p50 latency | $/query | graded |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| none | 86.7% | 100.0% | 50.0% | 87.5% | 100.0% | 100.0% | 100.0% | 83.3% | 4.75 s | $0.0159 | 60/60 |
+| no-search | 73.3% | 100.0% | 0.0% | 6.2% | 0.0% | 100.0% | 46.2% | 94.1% | 4.04 s | $0.0081 | 60/60 |
+| no-postcheck | 66.7% | 78.1% | 18.8% | 81.2% | 100.0% | 100.0% | 100.0% | 58.3% | 4.36 s | $0.0125 | 60/60 |
+| vector-only | 83.3% | 100.0% | 37.5% | 62.5% | 93.8% | 100.0% | 100.0% | 81.2% | 4.82 s | $0.0171 | 60/60 |
+
+Smoke re-recorded on a fresh `analyst_seed` ($0.24) and replayed offline: 95.0% overall,
+qualitative 66.7%, citation valid 93.3%, `gate passed`; equal to the floors, so unchanged.
 
 **2. README "Results" section (headline numbers, ablation table, 3 failures and what to do): PASS**
 See README.md → "Part 5: Evals, and results".
@@ -821,6 +849,12 @@ as caught. The string was fixed and the full run repeated.
   mean gap 1.05 → 0.85, pass/fail agreement 40% → 55% (judge passes 10, human 19), flagged
   sentences 72 → 35. The judge is still never more lenient than the human; about 13 of the 35
   flags are the agent commenting on its own search, which the judge is right to flag.
+
+  **Second follow-up (ADR 0010):** the judge also sees each citation's label and a computed
+  value's inputs; it had flagged "Micron's fiscal 2025 10-K (filed 2025-10-03)" because the
+  date was not in the passage text. Re-judged: pass/fail agreement 55% → 70% (judge passes 13,
+  human 19), grounded exact 25% → 50% and within 1 point 90% → 100%, flagged sentences 35 → 21.
+  Correct exact 60% → 55% and complete exact 75% → 70% moved slightly the other way.
 - **Grader fixes on the baseline: DONE 2026-12-03.** The new live baseline (below) applies fixes
   #2 and #7.
 

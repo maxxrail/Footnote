@@ -6,6 +6,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Changed
+- The LLM judge sees each citation's label (company, form, filing date, period, section) and a
+  computed value's inputs (ADR 0010). Agreement with the human labels went from 55% to 70% on
+  pass/fail. The baseline's stored answers, re-judged: 91.5% overall, qualitative 36.7% (was
+  30.0%); ablations re-judged. A prompt rule asking the agent to cite its opening sentence was
+  tried over three runs and not shipped.
 - The LLM judge is told which citations cover each sentence (a marker that ends its paragraph or
   bullet, a list's lead-in) and sees each passage once, up to 6,000 characters (ADR 0009).
   Agreement with the human labels went from 40% to 55% on pass/fail. New live baseline (also
@@ -14,6 +19,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   was re-recorded and its floors raised (95.0% overall).
 
 ### Added
+- `python -m analyst.evals.run --regrade RUN --rejudge`: score a saved run's answers with the live
+  judge, no agent calls.
 - `python -m analyst.evals.human_labels rejudge`: re-score the labeled answers with the current
   judge prompt.
 - Judge agreement on the 20 human labels (Part 5): grounded is where the judge and a person differ
