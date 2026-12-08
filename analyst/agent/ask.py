@@ -57,6 +57,8 @@ def format_answer(a: Answer) -> str:
         flags.append(f"UNCITED: {a.uncited_numbers}")
     if a.miscited_numbers:
         flags.append(f"MISCITED: {a.miscited_numbers}")
+    if a.uncited_claims:
+        flags.append(f"SENTENCES WITHOUT A CITATION: {a.uncited_claims}")
     if flags:
         lines += [*flags, ""]
     t = a.trace

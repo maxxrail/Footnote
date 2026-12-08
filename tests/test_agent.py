@@ -16,6 +16,7 @@ import pytest
 
 from analyst.agent.ask import format_answer
 from analyst.agent.citations import ComputedCitation, FactCitation
+from analyst.agent.coverage import claim_problems
 from analyst.agent.loop import Answer, run
 from analyst.agent.tools import ToolBox, ToolError, display, tool_definitions
 from analyst.llm.client import Usage, cost_usd
@@ -389,6 +390,85 @@ def test_uncited_number_is_flagged_after_repair(box: ToolBox) -> None:
     a = run("q", llm, box)
     assert a.uncited_numbers == ["25%", "(answer cites nothing)"]
     assert a.unverified_numbers == []
+
+
+def submit(text: str, refused: bool = False):
+    return lambda msgs: [tool_call("submit_answer", text=text, confidence="high", refused=refused)]
+
+
+GROWTH = [tool_call("compute", metric="growth", tickers=["CHIP"])]
+CLEAN = "CHIP's revenue growth was strong. Revenue grew 25% [^1]."
+
+
+def test_uncovered_claim_and_search_talk_get_the_repair_turn(box: ToolBox) -> None:
+    """ADR 0011: a factual sentence no citation covers, and a sentence about the search,
+    are sent back in the same single repair turn as number problems."""
+    first = (
+        "Demand for data center products drove the year.\n\n"
+        "Revenue grew 25% [^1]. The excerpt I retrieved cuts off before the segment detail [^1]."
+    )
+    llm = ScriptedLLM([GROWTH, submit(first), submit(CLEAN)])
+    a = run("How fast did CHIP grow?", llm, box)
+    msg = llm.requests[2]["messages"][-1]["content"][0]
+    assert msg["is_error"] is True
+    assert "no [^ref] covers" in msg["content"] and "Demand for data center" in msg["content"]
+    assert "describe your search" in msg["content"] and "cuts off" in msg["content"]
+    assert "keep `refused` as it was" in msg["content"]
+    assert a.trace.repaired and a.text == CLEAN and a.uncited_claims == []
+    assert not a.trace.kept_first
+    assert a.confidence == "high"
+
+
+def test_claims_left_after_repair_are_reported_without_lowering_confidence(
+    box: ToolBox,
+) -> None:
+    stays = "Demand for data center products drove the year.\n\nRevenue grew 25% [^1]."
+    llm = ScriptedLLM([GROWTH, submit(stays), submit(stays)])
+    a = run("q", llm, box)
+    assert len(llm.requests) == 3  # still one repair turn
+    assert a.uncited_claims == ["Demand for data center products drove the year."]
+    assert a.confidence == "high" and a.uncited_numbers == []
+
+
+def test_a_wording_repair_that_breaks_a_number_or_refuses_keeps_the_first_answer(
+    box: ToolBox,
+) -> None:
+    """In a full run a repair for search commentary turned a correct PNC answer into a
+    refusal; a repair asked only for sentence fixes must not make the answer worse."""
+    first = "Revenue grew 25% [^1]. I could not retrieve the segment split."
+    for worse in (
+        submit("Revenue grew 25%.", refused=False),  # the number lost its marker
+        submit("Revenue grew 25% [^1]. The segment split is not in the filings.", refused=True),
+    ):
+        llm = ScriptedLLM([GROWTH, submit(first), worse])
+        a = run("q", llm, box)
+        assert a.text == first and a.refused is False and a.trace.kept_first
+        assert a.uncited_numbers == [] and a.uncited_claims == [
+            "I could not retrieve the segment split."
+        ]
+
+
+def test_a_number_repair_that_ends_in_a_refusal_is_accepted(box: ToolBox) -> None:
+    """Only a wording repair is held to `refused`: when the first answer's numbers failed,
+    concluding the figure isn't in the filings is a fix, as it was before ADR 0011."""
+    refusal = "The growth rate is not in the filings."
+    llm = ScriptedLLM([GROWTH, submit("Revenue grew 31% [^1]."), submit(refusal, refused=True)])
+    a = run("q", llm, box)
+    assert a.trace.repaired and not a.trace.kept_first
+    assert a.text == refusal and a.refused is True
+
+
+def test_refusals_and_plain_absence_statements_are_not_sent_back(box: ToolBox) -> None:
+    ok = "Revenue grew 25% [^1]. The segment split is not in the filings."
+    llm = ScriptedLLM([GROWTH, submit(ok)])
+    a = run("q", llm, box)
+    assert not a.trace.repaired and a.uncited_claims == []
+    # an uncited claim that would be sent back in an answer, but this one is a refusal
+    refusal = "Tesla, the electric car maker, is not one of the companies I can answer about."
+    assert claim_problems(refusal).uncovered == [refusal]
+    llm = ScriptedLLM([[tool_call("resolve_company", query="Tesla")], submit(refusal, True)])
+    a = run("q", llm, box)
+    assert not a.trace.repaired and a.refused
 
 
 def test_refusal_for_company_outside_universe(box: ToolBox) -> None:
@@ -936,3 +1016,23 @@ def test_old_cover_page_count_gets_an_age_note(
     mc = compute(box, "market_cap")
     assert mc["value"] == "5500000000"
     assert "cover-page share count is as of 2026-02-01, 333 days before" in mc["note"]
+
+
+def test_a_plain_text_reply_to_a_wording_repair_cannot_replace_a_good_answer(
+    box: ToolBox,
+) -> None:
+    """Review finding: a repair answered in plain text skipped the kept-first rule."""
+    first = "Revenue grew 25% [^1]. I could not retrieve the segment split."
+    plain = lambda msgs: [text("Revenue grew 31%.")]  # noqa: E731
+    llm = ScriptedLLM([GROWTH, submit(first), plain])
+    a = run("q", llm, box)
+    assert a.text == first and a.trace.kept_first and a.unverified_numbers == []
+
+
+def test_the_wording_fix_line_only_comes_when_the_numbers_passed(box: ToolBox) -> None:
+    """With a number problem too, "keep every number as it is" would contradict the fix."""
+    both = "Demand drove the whole year forward.\n\nRevenue grew 31% [^1]."
+    llm = ScriptedLLM([GROWTH, submit(both), submit(CLEAN)])
+    run("q", llm, box)
+    msg = llm.requests[2]["messages"][-1]["content"][0]["content"]
+    assert "31%" in msg and "no [^ref] covers" in msg and "wording fix" not in msg

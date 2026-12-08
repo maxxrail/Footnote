@@ -210,6 +210,7 @@ def grade(
                 "unverified": answer.unverified_numbers,
                 "uncited": answer.uncited_numbers,
                 "miscited": answer.miscited_numbers,
+                "uncited_claims": answer.uncited_claims,
             }.items()
             if v
         },
@@ -301,6 +302,7 @@ def _regrade_one(
         unverified_numbers=r.flags.get("unverified", []),
         uncited_numbers=r.flags.get("uncited", []),
         miscited_numbers=r.flags.get("miscited", []),
+        uncited_claims=r.flags.get("uncited_claims", []),
         trace=Trace.model_validate(r.trace or {}),
     )
     if judge is not None and not have_cites:
@@ -668,7 +670,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # pragma: no cover - CLI
     summary = summarize(results, cfg)
     summary["wall_s"] = round(time.time() - t0, 1)
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-    run_dir = RESULTS / f"{stamp}-{'-'.join(datasets)}-{cfg.ablation}"
+    run_dir = _claim_run_dir(RESULTS, f"{stamp}-{'-'.join(datasets)}-{cfg.ablation}")
     md = _write_run(run_dir, results, summary)
     if args.markdown:
         args.markdown.write_text(md, encoding="utf-8")
@@ -686,6 +688,20 @@ def main(argv: Sequence[str] | None = None) -> int:  # pragma: no cover - CLI
             return 1
         safe_print("gate passed")
     return 0
+
+
+def _claim_run_dir(base: Path, name: str) -> Path:
+    """Create a new run directory, adding -2, -3... if the name is taken: two runs that
+    finish in the same second must not overwrite each other's results."""
+    base.mkdir(parents=True, exist_ok=True)
+    for n in range(1, 1000):
+        run_dir = base / (name if n == 1 else f"{name}-{n}")
+        try:
+            run_dir.mkdir()
+        except FileExistsError:
+            continue
+        return run_dir
+    raise RuntimeError(f"no free run directory for {name}")
 
 
 def _write_run(run_dir: Path, results: Sequence[ItemResult], summary: dict[str, Any]) -> str:

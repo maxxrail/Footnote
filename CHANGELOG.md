@@ -6,6 +6,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Changed
+- The agent's post-check also sends back a factual sentence no citation covers, and a sentence
+  about its search rather than the filings ("the excerpt I retrieved cuts off"), in the same
+  single repair turn (ADR 0011). Leftovers are listed in `Answer.uncited_claims`. A wording-only
+  repair that breaks a number or changes `refused` keeps the first answer. Qualitative pass mean
+  over runs 28.9% -> 38.3%; new live baseline 90.6% overall, qualitative 30.0%.
+  The CLI, workflow reports and web UI show sentences still without a citation.
 - The LLM judge sees each citation's label (company, form, filing date, period, section) and a
   computed value's inputs (ADR 0010). Agreement with the human labels went from 55% to 70% on
   pass/fail. The baseline's stored answers, re-judged: 91.5% overall, qualitative 36.7% (was
@@ -27,6 +33,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (15% exact, judge never higher); correct and complete agree closely. See PROGRESS.md.
 - Deployed on Render: <https://footnote-vau6.onrender.com>. The Playwright smoke test passes against it; the README's
   "Try it" line links to it.
+
+### Fixed
+- Two eval runs that finish in the same second no longer write to one results directory.
 
 ### Removed
 - The README demo GIF (`docs/img/demo.gif`), its recording script (`web/scripts/record_demo.mjs`),

@@ -147,19 +147,20 @@ To deploy your own copy online, see [docs/DEPLOY.md](docs/DEPLOY.md).
 
 | Metric | Value |
 |---|---|
-| **Overall accuracy** (an answer passes only if it is right **and** its citations are valid) | **91.5%** |
+| **Overall accuracy** (an answer passes only if it is right **and** its citations are valid) | **90.6%** |
 | Numeric questions (179, gold from XBRL via tested Python): right and cited | 100.0% |
 | Should-refuse questions (15): refused, no invented figures | 100.0% |
-| Qualitative (30): judge says correct and grounded **and** every citation checks out | 36.7% (83.3% on the judge alone) |
+| Qualitative (30): judge says correct and grounded **and** every citation checks out | 30.0% on this run, 38.3% mean over 4 runs (76.7% on the judge alone) |
 | Citations that resolve to their exact source text | 100.0% |
-| Latency p50 / p95; cost per question | 4.4 s / 15.1 s; $0.013 |
+| Latency p50 / p95; cost per question | 3.8 s / 14.0 s; $0.013 |
 
 The qualitative number is strict on purpose: the grader fails an answer for a single
 unsupported sentence. The judge was checked against 20 human labels and adjusted to read
 citations the way a person does ([ADR 0009](docs/adr/0009-judge-citation-coverage.md),
 [ADR 0010](docs/adr/0010-judge-sees-citation-labels.md)); it now agrees with the person on
 pass/fail for 14 of 20. The qualitative number also swings from run to run (20% to 37% for
-the same agent on the same 30 questions). See [what fails and what I'd do about it](#three-failures-and-what-id-do-about-them),
+one version of the agent on the same 30 questions, 30% to 43% for the current one; see
+[ADR 0011](docs/adr/0011-every-claim-needs-a-citation.md)). See [what fails and what I'd do about it](#three-failures-and-what-id-do-about-them),
 and the [ablations](#ablations) for what each component buys.
 
 ## How it works
@@ -458,24 +459,25 @@ add `--rejudge` to score its stored answers with the live judge (no agent calls)
 
 ### Results
 
-Live run on the full 25-company corpus with `claude-sonnet-5-5` (agent and judge), 2026-12-03,
-its answers re-judged with the judge from [ADR 0010](docs/adr/0010-judge-sees-citation-labels.md).
+Live run on the full 25-company corpus with `claude-sonnet-5-5` (agent and judge), 2026-12-08,
+with the claim post-check from [ADR 0011](docs/adr/0011-every-claim-needs-a-citation.md) and the
+judge from [ADR 0010](docs/adr/0010-judge-sees-citation-labels.md).
 The full summary is in [`evals/baseline/summary.md`](evals/baseline/summary.md).
 
 | Metric | Value |
 |---|---|
-| **Overall accuracy** (224 graded) | **91.5%** |
+| **Overall accuracy** (224 graded) | **90.6%** |
 | Numeric accuracy: right and cited (179 items) | 100.0% |
 | Refusals: refused when it should, with any figures cited (15 items) | 100.0% |
 | Refusal precision / recall | 100.0% / 100.0% |
-| **Qualitative pass: judge correct and grounded ≥ 4, and citations valid** (30) | **36.7%** (11/30) |
-| Qualitative pass on the judge alone, before the citation check | 83.3% (25/30) |
-| Judge means: correct / complete / grounded (1-5) | 4.63 / 4.57 / 4.17 |
+| **Qualitative pass: judge correct and grounded ≥ 4, and citations valid** (30) | **30.0%** (9/30); 38.3% mean over 4 runs |
+| Qualitative pass on the judge alone, before the citation check | 76.7% (23/30) |
+| Judge means: correct / complete / grounded (1-5) | 4.57 / 4.6 / 3.97 |
 | Expected section cited (qualitative) | 96.7% |
-| Citation valid (answers whose citations all resolve and support them) | 90.9% |
+| Citation valid (answers whose citations all resolve and support them) | 90.0% |
 | Citations that resolve | 100.0% |
-| Latency p50 / p95 | 4.38 s / 15.12 s |
-| Cost per query / total | $0.013 / $2.83 |
+| Latency p50 / p95 | 3.8 s / 13.96 s |
+| Cost per query / total | $0.013 / $2.90 |
 
 How to read these numbers:
 - **Numeric 100% is easy mode.** Each numeric question maps straight onto a tool that reads the
@@ -483,12 +485,17 @@ How to read these numbers:
   the metric, restate it) rather than reasoning. EV/Revenue gold even comes from the same tool
   path the agent calls. I spot-checked 10 answers by hand, across 7 of the 8 templates, and the
   grading was right in every case. The grader itself is mutation-checked.
-- **Qualitative is where the work is.** 19 of 30 qualitative answers fail the strict bar. In 18 of
-  those 19 the facts were right (judge correct ≥ 4). 14 pass the judge's scores but fail the
-  citation check, 13 of them on a single unsupported sentence: 4 times the agent describing its
-  own search ("the excerpts I retrieved don't include…"), 3 times an uncited opening sentence.
+- **Qualitative is where the work is.** 21 of 30 qualitative answers fail the strict bar. In 18 of
+  those 21 the facts were right (judge correct ≥ 4), and 14 pass the judge's scores but fail the
+  citation check. Uncited sentences and the agent describing its own search ("the excerpts I
+  retrieved don't include…") used to be the main cause. The post-check now sends those back for
+  one repair (ADR 0011), and answers with one went from 13-15 of 30 per run to 3-7. What fails
+  now is mostly a sentence that has a citation the judge says doesn't support it; 4 of those
+  are the opening sentence.
 - **One run is noisy.** Three runs of the same 30 qualitative questions gave 36.7%, 30.0% and
-  20.0%. A change to the agent needs several runs before it can claim a small gain; an
+  20.0%; with the ADR 0011 post-check, four runs gave 43.3%, 40.0%, 40.0% and 30.0% (this
+  baseline is the 30.0%). Per question, 9 pass more often, 3 less, 18 the same: probably a
+  real gain of a few points, not a proven one. A change to the agent needs several runs before it can claim a small gain; an
   opening-sentence prompt rule looked like +10 points on one run, averaged +5.6 over three
   (within that swing), and didn't reduce the uncited opening sentences it targeted
   ([ADR 0010](docs/adr/0010-judge-sees-citation-labels.md)).
@@ -499,7 +506,7 @@ How to read these numbers:
   sees which citations cover each sentence (ADR 0009), and each citation's label (filing, date,
   period, section) and a computed value's inputs (ADR 0010); before that it flagged "Micron's
   fiscal 2025 10-K (filed 2025-10-03) says…" because the date wasn't in the passage text. On the
-  same 20 answers, pass/fail agreement went from 40% to 55% to 70%. Re-judging this run's stored
+  same 20 answers, pass/fail agreement went from 40% to 55% to 70%. Re-judging the 2026-12-03 run's stored
   answers moved qualitative from 30.0% to 36.7%; the earlier move from 6.9% to 30.0% was also a
   fresh agent run with two earlier grader fixes, so not all of it is the judge.
 - **The first version of this table said 92.4%.** It passed qualitative answers on the judge's
@@ -518,8 +525,8 @@ Each component was switched off on a fixed, stratified 60-item subset
 - 4 numeric items per template, 16 qualitative and 12 refusal items;
 - 26 tickers.
 
-The "none" row is the baseline run restricted to the same 60 ids. All four runs are from
-2026-12-03, re-judged with the ADR 0010 judge. Regenerate the table with `scripts/ablation_table.py`.
+The "none" row is the 2026-12-03 baseline run restricted to the same 60 ids. All four runs are
+from 2026-12-03, before the ADR 0011 post-check, re-judged with the ADR 0010 judge. Regenerate the table with `scripts/ablation_table.py`.
 
 | Ablation | Overall | Numeric | Qualitative pass | Judge-only pass | Expected section cited | Refusal recall | Refusal precision | Citation valid | p50 latency | $/query |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -546,13 +553,14 @@ What each component buys:
 
 ### Three failures, and what I'd do about them
 
-1. **Uncited sentences.** Some qualitative failures have the judge flagging one factual sentence
-   without a covering citation, often an opening summary ("Global Markets had a strong 2025,
-   according to Bank of America's 2025 10-K.") written before the first marker. The post-check
-   only enforces markers on sentences with numbers (Part 3 decision). A prompt rule asking the
-   agent to cite its opening sentence didn't reduce these over three runs (ADR 0010).
-   *Fix:* extend the post-check to every factual sentence, keeping the existing one-turn repair.
-   The judge side is done: it treats a marker at the end of a bullet, or on a list's lead-in,
+1. **Cited sentences the passage doesn't support.** Uncited sentences, often an opening summary
+   ("Global Markets had a strong 2025, according to Bank of America's 2025 10-K."), used to be
+   the main failure. The post-check now sends every factual sentence without a covering citation
+   back for the one repair turn (ADR 0011), which cut answers with one from 13-15 of 30 per run
+   to 2-3. What is left is mostly a sentence that has a marker, but the judge says the passage
+   doesn't support it; 4 of the baseline's are still the opening summary.
+   *Fix:* have the post-check compare a summary sentence with the passages it cites (overlap of
+   key terms), and send back the ones that share nothing with them. The judge side is done: it treats a marker at the end of a bullet, or on a list's lead-in,
    as covering the sentences under it (ADR 0009), and it sees each citation's label: filing,
    date, section, and the filing's period of report (ADR 0010). Before that, it scored grounded lower than a human on 17 of 20 answers and
    never higher.
@@ -560,12 +568,12 @@ What each component buys:
    "was cut off" and may not mention an offset, but the cited passage states it: "$118 million of
    higher incentive-based cash compensation". TXN's answer says the strategy's second element
    isn't shown, but the passage shows it ("discipline in allocating capital"). These are
-   uncited meta-comments that contradict the evidence, and now the largest group of
-   single-sentence failures (4 of 13).
-   *Fix:* a prompt rule against retrieval commentary broke Intuit's growth answer (ADR 0009), so
-   the fix is structural: before the agent can claim something
-   is absent, it must fetch the neighbouring chunks of the cited section (a `read_section` tool).
-   Add a post-check rule that flags absence claims without a follow-up search.
+   meta-comments that contradict the evidence. They were the largest group of single-sentence
+   failures (4 of 13) on 2026-12-03; the post-check now sends them back for repair (ADR 0011),
+   and answers with one went from 8-11 of 30 per run to 1-3.
+   *Fix:* the agent drops these remarks but still can't check them. Before it can claim
+   something is absent, it should fetch the neighbouring chunks of the cited section (a
+   `read_section` tool).
 3. **The eval itself was wrong once.** The first full run failed Oracle's revenue-by-offering
    answer because the hand-written gold said "total revenues grew 8% to about $44.5 billion".
    That is the cloud-and-license subtotal. Total revenue was $52.96B (XBRL), which is what the

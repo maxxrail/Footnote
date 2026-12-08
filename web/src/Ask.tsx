@@ -58,6 +58,7 @@ function AnswerText({ text, onCite }: { text: string; onCite: (n: number) => voi
 
 export function AnswerView({ answer, open }: { answer: Answer; open: (n: number) => void }) {
   const flags = [...answer.unverified_numbers, ...answer.uncited_numbers, ...answer.miscited_numbers]
+  const claims = answer.uncited_claims ?? []
   const u = answer.trace.usage
   return (
     <div className="space-y-5">
@@ -68,6 +69,13 @@ export function AnswerView({ answer, open }: { answer: Answer; open: (n: number)
         </Badge>
         {flags.length === 0 && answer.citations.length > 0 && <Badge tone="green">Every number checked against its source</Badge>}
         {flags.length > 0 && <Badge tone="red">Unverified: {flags.join(', ')}</Badge>}
+        {claims.length > 0 && (
+          <span title={claims.join('\n')}>
+            <Badge tone="amber">
+              {claims.length} sentence{claims.length === 1 ? '' : 's'} without a citation
+            </Badge>
+          </span>
+        )}
         {answer.trace.repaired && <Badge>Repaired once by the post-check</Badge>}
       </div>
       <AnswerText text={answer.text} onCite={open} />

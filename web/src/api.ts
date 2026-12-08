@@ -75,6 +75,7 @@ export type Answer = {
   unverified_numbers: string[]
   uncited_numbers: string[]
   miscited_numbers: string[]
+  uncited_claims?: string[] // sentences no citation covers, left after the repair (ADR 0011)
   trace: {
     steps: Step[]
     llm_calls: LLMCall[]

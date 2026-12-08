@@ -373,3 +373,16 @@ def test_an_account_level_api_error_stops_the_run(
     results = run_items(ITEMS[:3], cfg, session_factory, lambda _id: Broke(), lambda _id: None)
     assert [r.status for r in results] == ["error", "skipped", "skipped"]
     assert "stopped after an API error: BadRequestError" in (results[1].skip_reason or "")
+
+
+def test_runs_finishing_in_the_same_second_get_their_own_directories(tmp_path: Path) -> None:
+    """Two runs that start together used to write to one directory, losing a run's answers."""
+    from analyst.evals.run import _claim_run_dir
+
+    dirs = [_claim_run_dir(tmp_path, "20261208-164625-qualitative-none") for _ in range(3)]
+    assert [d.name for d in dirs] == [
+        "20261208-164625-qualitative-none",
+        "20261208-164625-qualitative-none-2",
+        "20261208-164625-qualitative-none-3",
+    ]
+    assert all(d.is_dir() for d in dirs)
