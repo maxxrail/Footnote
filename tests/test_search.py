@@ -408,3 +408,40 @@ def test_tampered_citation_fails_verification(indexed: SessionFactory) -> None:
             resolve(h.model_copy(update={"char_end": 10**9}), s)
         with pytest.raises(LookupError):
             resolve(h.model_copy(update={"accession": "0000000009-25-000009"}), s)
+
+
+def test_shown_narrows_a_citation_to_the_text_the_model_sees() -> None:
+    """ADR 0012: the narrowed span is a prefix of the full one, ends on a word, and hashes
+    and snippets match the shorter text."""
+    from analyst.retrieval.citation import make_snippet, shown, text_hash
+
+    full = "Revenue grew on accelerator demand. " * 10  # 360 chars
+    c = Citation(
+        accession="0000000001-26-000001",
+        form="10-K",
+        filed_at=dt.date(2026, 2, 1),
+        company="Chip Corp",
+        ticker="CHIP",
+        cik=1,
+        section="Item 7",
+        section_title="MD&A",
+        char_start=100,
+        char_end=100 + len(full),
+        snippet=make_snippet(full),
+        text_sha256=text_hash(full),
+        url="https://www.sec.gov/x.htm",
+        chunk_id=7,
+    )
+    narrowed, part = shown(c, full, 50)
+    assert part == "Revenue grew on accelerator demand. Revenue grew"
+    assert full.startswith(part) and narrowed.char_end == 100 + len(part)
+    assert narrowed.text_sha256 == text_hash(part) and narrowed.chunk_id == 7
+    assert shown(c, full, 1000) == (c, full)  # short enough: unchanged
+
+
+def test_cut_at_word_breaks_on_spaces_and_newlines_or_mid_word() -> None:
+    from analyst.retrieval.citation import cut_at_word
+
+    assert cut_at_word("short", 10) == "short"
+    assert cut_at_word("alpha beta\ngamma delta", 16) == "alpha beta"  # newline wins
+    assert cut_at_word("x" * 20 + " tail", 10) == "x" * 10  # no space in reach: cut mid-word

@@ -147,20 +147,21 @@ To deploy your own copy online, see [docs/DEPLOY.md](docs/DEPLOY.md).
 
 | Metric | Value |
 |---|---|
-| **Overall accuracy** (an answer passes only if it is right **and** its citations are valid) | **90.6%** |
-| Numeric questions (179, gold from XBRL via tested Python): right and cited | 100.0% |
+| **Overall accuracy** (an answer passes only if it is right **and** its citations are valid) | **92.0%** |
+| Numeric questions (179, gold from XBRL via tested Python): right and cited | 99.4% |
 | Should-refuse questions (15): refused, no invented figures | 100.0% |
-| Qualitative (30): judge says correct and grounded **and** every citation checks out | 30.0% on this run, 38.3% mean over 4 runs (76.7% on the judge alone) |
+| Qualitative (30): judge says correct and grounded **and** every citation checks out | 43.3% on this run, 39.2% mean over 4 runs (83.3% on the judge alone) |
 | Citations that resolve to their exact source text | 100.0% |
-| Latency p50 / p95; cost per question | 3.8 s / 14.0 s; $0.013 |
+| Latency p50 / p95; cost per question | 3.6 s / 13.1 s; $0.013 |
 
 The qualitative number is strict on purpose: the grader fails an answer for a single
 unsupported sentence. The judge was checked against 20 human labels and adjusted to read
 citations the way a person does ([ADR 0009](docs/adr/0009-judge-citation-coverage.md),
 [ADR 0010](docs/adr/0010-judge-sees-citation-labels.md)); it now agrees with the person on
 pass/fail for 14 of 20. The qualitative number also swings from run to run (20% to 37% for
-one version of the agent on the same 30 questions, 30% to 43% for the current one; see
-[ADR 0011](docs/adr/0011-every-claim-needs-a-citation.md)). See [what fails and what I'd do about it](#three-failures-and-what-id-do-about-them),
+one version of the agent on the same 30 questions, 30% to 47% for the current one; see
+[ADR 0011](docs/adr/0011-every-claim-needs-a-citation.md) and
+[ADR 0012](docs/adr/0012-cite-what-the-agent-read.md)). See [what fails and what I'd do about it](#three-failures-and-what-id-do-about-them),
 and the [ablations](#ablations) for what each component buys.
 
 ## How it works
@@ -460,33 +461,37 @@ add `--rejudge` to score its stored answers with the live judge (no agent calls)
 ### Results
 
 Live run on the full 25-company corpus with `claude-sonnet-5-5` (agent and judge), 2026-12-08,
-with the claim post-check from [ADR 0011](docs/adr/0011-every-claim-needs-a-citation.md) and the
-judge from [ADR 0010](docs/adr/0010-judge-sees-citation-labels.md).
+with the claim post-check from [ADR 0011](docs/adr/0011-every-claim-needs-a-citation.md),
+citations narrowed to what the agent read plus `read_section`
+([ADR 0012](docs/adr/0012-cite-what-the-agent-read.md)), and the judge from
+[ADR 0010](docs/adr/0010-judge-sees-citation-labels.md).
 The full summary is in [`evals/baseline/summary.md`](evals/baseline/summary.md).
 
 | Metric | Value |
 |---|---|
-| **Overall accuracy** (224 graded) | **90.6%** |
-| Numeric accuracy: right and cited (179 items) | 100.0% |
+| **Overall accuracy** (224 graded) | **92.0%** |
+| Numeric accuracy: right and cited (179 items) | 99.4% |
 | Refusals: refused when it should, with any figures cited (15 items) | 100.0% |
 | Refusal precision / recall | 100.0% / 100.0% |
-| **Qualitative pass: judge correct and grounded ≥ 4, and citations valid** (30) | **30.0%** (9/30); 38.3% mean over 4 runs |
-| Qualitative pass on the judge alone, before the citation check | 76.7% (23/30) |
-| Judge means: correct / complete / grounded (1-5) | 4.57 / 4.6 / 3.97 |
+| **Qualitative pass: judge correct and grounded ≥ 4, and citations valid** (30) | **43.3%** (13/30); 39.2% mean over 4 runs |
+| Qualitative pass on the judge alone, before the citation check | 83.3% (25/30) |
+| Judge means: correct / complete / grounded (1-5) | 4.73 / 4.77 / 4.27 |
 | Expected section cited (qualitative) | 96.7% |
-| Citation valid (answers whose citations all resolve and support them) | 90.0% |
+| Citation valid (answers whose citations all resolve and support them) | 91.4% |
 | Citations that resolve | 100.0% |
-| Latency p50 / p95 | 3.8 s / 13.96 s |
-| Cost per query / total | $0.013 / $2.90 |
+| Latency p50 / p95 | 3.64 s / 13.12 s |
+| Cost per query / total | $0.013 / $2.95 |
 
 How to read these numbers:
-- **Numeric 100% is easy mode.** Each numeric question maps straight onto a tool that reads the
+- **Numeric 99.4% is easy mode.** The one miss (Intuit's growth) has the right number, 13.9%,
+  but the agent answered the post-check's repair request in plain text and left it uncited, so
+  it is flagged with low confidence; every earlier full run scored 100%. Each numeric question maps straight onto a tool that reads the
   same XBRL the gold came from, so it tests the pipeline (resolve company, pick the period, call
   the metric, restate it) rather than reasoning. EV/Revenue gold even comes from the same tool
   path the agent calls. I spot-checked 10 answers by hand, across 7 of the 8 templates, and the
   grading was right in every case. The grader itself is mutation-checked.
-- **Qualitative is where the work is.** 21 of 30 qualitative answers fail the strict bar. In 18 of
-  those 21 the facts were right (judge correct ≥ 4), and 14 pass the judge's scores but fail the
+- **Qualitative is where the work is.** 17 of 30 qualitative answers fail the strict bar. In 16 of
+  those 17 the facts were right (judge correct ≥ 4), and 12 pass the judge's scores but fail the
   citation check. Uncited sentences and the agent describing its own search ("the excerpts I
   retrieved don't include…") used to be the main cause. The post-check now sends those back for
   one repair (ADR 0011), and answers with one went from 13-15 of 30 per run to 3-7. What fails
@@ -494,8 +499,10 @@ How to read these numbers:
   are the opening sentence.
 - **One run is noisy.** Three runs of the same 30 qualitative questions gave 36.7%, 30.0% and
   20.0%; with the ADR 0011 post-check, four runs gave 43.3%, 40.0%, 40.0% and 30.0% (this
-  baseline is the 30.0%). Per question, 9 pass more often, 3 less, 18 the same: probably a
-  real gain of a few points, not a proven one. A change to the agent needs several runs before it can claim a small gain; an
+  ADR 0011 baseline was the 30.0%). Per question, 9 pass more often, 3 less, 18 the same:
+  probably a real gain of a few points, not a proven one. With ADR 0012 (narrower citations
+  and `read_section`), four runs gave 46.7%, 30.0%, 36.7% and 43.3% (this baseline): no
+  measurable change, under a stricter grade. A change to the agent needs several runs before it can claim a small gain; an
   opening-sentence prompt rule looked like +10 points on one run, averaged +5.6 over three
   (within that swing), and didn't reduce the uncited opening sentences it targeted
   ([ADR 0010](docs/adr/0010-judge-sees-citation-labels.md)).
@@ -526,7 +533,7 @@ Each component was switched off on a fixed, stratified 60-item subset
 - 26 tickers.
 
 The "none" row is the 2026-12-03 baseline run restricted to the same 60 ids. All four runs are
-from 2026-12-03, before the ADR 0011 post-check, re-judged with the ADR 0010 judge. Regenerate the table with `scripts/ablation_table.py`.
+from 2026-12-03, before ADR 0011 and 0012, re-judged with the ADR 0010 judge. Regenerate the table with `scripts/ablation_table.py`.
 
 | Ablation | Overall | Numeric | Qualitative pass | Judge-only pass | Expected section cited | Refusal recall | Refusal precision | Citation valid | p50 latency | $/query |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -571,9 +578,10 @@ What each component buys:
    meta-comments that contradict the evidence. They were the largest group of single-sentence
    failures (4 of 13) on 2026-12-03; the post-check now sends them back for repair (ADR 0011),
    and answers with one went from 8-11 of 30 per run to 1-3.
-   *Fix:* the agent drops these remarks but still can't check them. Before it can claim
-   something is absent, it should fetch the neighbouring chunks of the cited section (a
-   `read_section` tool).
+   *Cause, fixed (ADR 0012):* the agent saw the first 1,500 characters of each chunk, but the
+   citation covered the whole chunk (median 3,639), and Intel's "$118 million" sat at character
+   1,595. A citation now covers only what the agent was shown, and a `read_section` tool reads
+   on within the section; the agent used it in 8-9 of 30 qualitative answers.
 3. **The eval itself was wrong once.** The first full run failed Oracle's revenue-by-offering
    answer because the hand-written gold said "total revenues grew 8% to about $44.5 billion".
    That is the cloud-and-license subtotal. Total revenue was $52.96B (XBRL), which is what the

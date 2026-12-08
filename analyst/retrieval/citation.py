@@ -52,6 +52,34 @@ def make_snippet(text: str, limit: int = 300) -> str:
     return cut.rstrip() + ELLIPSIS
 
 
+def cut_at_word(text: str, limit: int) -> str:
+    """`text` up to `limit` chars, ending at whitespace when that keeps at least half."""
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    space = max(cut.rfind(" "), cut.rfind("\n"))
+    return cut[:space] if space > limit // 2 else cut
+
+
+def shown(citation: Citation, text: str, limit: int) -> tuple[Citation, str]:
+    """The citation narrowed to the part of `text` (its full cited text) the model is shown.
+
+    A citation must cover only what the agent read: when an 800-token chunk was cited but
+    only its first 1,500 characters were shown, the judge and the reader saw text the agent
+    never had (ADR 0012)."""
+    if len(text) <= limit:
+        return citation, text
+    part = cut_at_word(text, limit).rstrip()
+    narrowed = citation.model_copy(
+        update={
+            "char_end": citation.char_start + len(part),
+            "snippet": make_snippet(part),
+            "text_sha256": text_hash(part),
+        }
+    )
+    return narrowed, part
+
+
 def resolve_span(session: Session, accession: str, char_start: int, char_end: int) -> str:
     if char_start < 0 or char_end < char_start:
         raise ValueError(f"bad span {char_start}:{char_end}")

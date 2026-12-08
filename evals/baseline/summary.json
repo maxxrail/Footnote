@@ -11,8 +11,8 @@
  "graded": 224,
  "skipped": 0,
  "errors": 0,
- "accuracy": 0.9062,
- "numeric_accuracy": 1.0,
+ "accuracy": 0.9196,
+ "numeric_accuracy": 0.9944,
  "numeric_by_template": {
   "ev_to_revenue": 1.0,
   "fy_eps": 1.0,
@@ -21,23 +21,23 @@
   "operating_margin": 1.0,
   "q_revenue": 1.0,
   "revenue_cagr": 1.0,
-  "revenue_growth": 1.0
+  "revenue_growth": 0.96
  },
- "qualitative_pass": 0.3,
+ "qualitative_pass": 0.4333,
  "qualitative_scores": {
-  "correct": 4.57,
-  "complete": 4.6,
-  "grounded": 3.97
+  "correct": 4.73,
+  "complete": 4.77,
+  "grounded": 4.27
  },
  "section_hit": 0.9667,
  "refusal_accuracy": 1.0,
  "refusal_precision": 1.0,
  "refusal_recall": 1.0,
- "citation_valid": 0.8995,
+ "citation_valid": 0.9139,
  "citations_resolve": 1.0,
- "latency_p50_s": 3.8,
- "latency_p95_s": 13.96,
- "cost_total_usd": "2.8994",
- "cost_per_query_usd": "0.0129",
- "wall_s": 282.4
+ "latency_p50_s": 3.64,
+ "latency_p95_s": 13.12,
+ "cost_total_usd": "2.9476",
+ "cost_per_query_usd": "0.0132",
+ "wall_s": 276.6
 }
