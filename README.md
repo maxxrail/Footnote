@@ -10,7 +10,7 @@ public comps to a formula-driven Excel sheet, one-page tearsheets, and earnings 
 The demo needs an access key, because it calls a paid model; ask me for a link with one.
 Or run it locally in one command: `docker compose up` (step by step: [How to use it](#how-to-use-it)).
 
-> Status: all 6 parts built and deployed (v0.6.0). See [PROGRESS.md](PROGRESS.md).
+> Status: all 6 parts built and deployed (v0.7.0: Part 5 follow-ups, ADRs 0009-0012). See [PROGRESS.md](PROGRESS.md).
 
 ## How to use it
 

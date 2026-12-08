@@ -11,6 +11,8 @@
 | 5 | Evals (golden set, numeric + citation graders, CI gate) | done (v0.5.0); human labels and judge fixes 2026-12-03 (ADR 0009, 0010); claim post-check and `read_section` 2026-12-08 (ADR 0011, 0012): 92.0% overall, qualitative 43.3% on the baseline run (39.2% mean over 4 runs) |
 | 6 | Ship it (API, web UI, Docker, deploy, observability, demo) | done (v0.6.0); deployed on Render 2026-12-03 |
 
+**v0.7.0 (2026-12-08):** Part 5 follow-ups: human labels, judge fixes (ADR 0009, 0010), claim post-check (ADR 0011), citations cover what the agent read + `read_section` (ADR 0012). Baseline 92.0% overall.
+
 ## Decisions
 <!-- Claude Code: record judgment calls here, one line each, with the part number. -->
 - 2026-12-03: Maxx dropped the demo GIF. Removed `docs/img/demo.gif`, `web/scripts/record_demo.mjs`, the GIF requirement in `docs/parts/PART-6.md` (item 7), and the large-file hook exemption.
