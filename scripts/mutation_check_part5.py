@@ -15,10 +15,12 @@ RUN = "analyst/evals/run.py"
 REPLAY = "analyst/evals/replay.py"
 SEED = "analyst/evals/seed.py"
 POST = "analyst/agent/postcheck.py"
+HL = "analyst/evals/human_labels.py"
 T_G = "tests/test_graders.py::"
 T_R = "tests/test_eval_run.py::"
 T_S = "tests/test_eval_seed.py::"
 T_P = "tests/test_postcheck.py::"
+T_H = "tests/test_human_labels.py::"
 
 MUTS = [
     # -- graders ---------------------------------------------------------------------------
@@ -132,8 +134,8 @@ MUTS = [
     (
         "list numbering is not checked as a number (not blanked)",
         GR,
-        "    for sent in SPLIT.split(blank_list_numbers(text)):",
-        "    for sent in SPLIT.split(text):",
+        "    blanked = blank_list_numbers(text)",
+        "    blanked = text",
         [T_G + "test_list_numbers_are_not_checked_as_numbers"],
     ),
     (
@@ -213,6 +215,71 @@ MUTS = [
         r'    r"(?<!\bU\.S\.)(?<!\bInc\.)(?<!\bCorp\.)(?<!\bCo\.)(?<!\bNo\.)"',
         '    r""',
         [T_P + "test_abbreviations_do_not_end_a_sentence"],
+    ),
+    # -- judge coverage (human-label follow-up) --------------------------------------------
+    (
+        "an unmarked sentence takes its line's marker (not)",
+        GR,
+        "        if after or before:",
+        "        if False:",
+        [T_G + "test_covering_refs_inherit_within_a_line_and_from_a_lead_in"],
+    ),
+    (
+        "a list item takes its lead-in's marker (not)",
+        GR,
+        "            if last and _LEAD_IN.search(sents[last[0]][0]):",
+        "            if False:",
+        [T_G + "test_covering_refs_inherit_within_a_line_and_from_a_lead_in"],
+    ),
+    (
+        "a lead-in must end with a colon (any line above)",
+        GR,
+        "            if last and _LEAD_IN.search(sents[last[0]][0]):",
+        "            if last:",
+        [T_G + "test_covering_refs_do_not_reach_past_their_own_list"],
+    ),
+    (
+        "a blank line ends a list: no inheriting from an earlier one (crosses)",
+        GR,
+        "        if crossed_blank or k[0] != kind:",
+        "        if False:",
+        [T_G + "test_covering_refs_do_not_reach_past_their_own_list"],
+    ),
+    (
+        "a bold sentence is a claim, not a heading (heading)",
+        GR,
+        r"|\*\*[^*]*[^*.!?]\*\*|",
+        r"|\*\*[^*]*\*\*|",
+        [T_G + "test_covering_refs_do_not_reach_past_their_own_list"],
+    ),
+    (
+        "rejudge reads a filing citation's span from the DB (uses the stored string)",
+        HL,
+        "        if not m:",
+        "        if True:",
+        [T_G + "test_rejudge_passages_read_filing_spans_like_the_live_judge"],
+    ),
+    (
+        "table header rows make no claim (they do)",
+        GR,
+        "        if _TABLE_RULE.match(lines[ln]) or (",
+        "        if False and (",
+        [T_G + "test_covering_refs_tables_headings_and_list_introducers"],
+    ),
+    (
+        "the judge sees covering markers (own markers only)",
+        GR,
+        "    for i, (sent, refs, how) in enumerate(covering_refs(text), 1):",
+        "    for i, (sent, refs, how) in enumerate("
+        '[(a, b, "own") for a, b in sentences(text)], 1):',
+        [T_G + "test_judge_sees_key_points_sentences_and_cited_text"],
+    ),
+    (
+        "rejudge keeps the first judge's scores once (overwrites them)",
+        HL,
+        '        r.setdefault("judge_v1", r["judge"])',
+        '        r["judge_v1"] = r["judge"]',
+        [T_H + "test_rejudge_keeps_the_first_judge_and_uses_the_current_prompt"],
     ),
 ]
 
