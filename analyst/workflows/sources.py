@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from analyst.agent.tools import Excerpt
 from analyst.db.models import Chunk, Company, Filing, FilingSection, FilingText
-from analyst.retrieval.citation import Citation, make_snippet, resolve_span, text_hash
+from analyst.retrieval.citation import Citation, make_snippet, resolve_span, shown, text_hash
 from analyst.retrieval.parse import section_title
 from analyst.retrieval.search import chunk_citations
 
@@ -112,7 +112,8 @@ def section_chunks(s: Session, accession: str, section: str, limit: int) -> list
 
 
 def to_excerpt(s: Session, c: Citation, chars: int = EXCERPT_CHARS) -> Excerpt:
-    text = resolve_span(s, c.accession, c.char_start, c.char_end)
+    # the citation covers only the part the model is shown (ADR 0012)
+    c, text = shown(c, resolve_span(s, c.accession, c.char_start, c.char_end), chars)
     return Excerpt(
         c,
         {
@@ -121,7 +122,7 @@ def to_excerpt(s: Session, c: Citation, chars: int = EXCERPT_CHARS) -> Excerpt:
             "form": c.form,
             "filed_at": c.filed_at.isoformat(),
             "section": f"{c.section} {c.section_title}",
-            "excerpt": text[:chars],
+            "excerpt": text,
         },
     )
 

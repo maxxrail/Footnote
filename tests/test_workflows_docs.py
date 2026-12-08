@@ -20,11 +20,12 @@ from analyst.edgar.concepts import SeriesPoint
 from analyst.llm.fake import ScriptedLLM, tool_call
 from analyst.metrics.prices import CsvPriceProvider
 from analyst.retrieval import index as index_mod
-from analyst.retrieval.citation import verify
+from analyst.retrieval.citation import Citation, resolve, verify
 from analyst.retrieval.embed import HashEmbedder
 from analyst.workflows.base import Context
 from analyst.workflows.earnings import Earnings, new_paragraphs
 from analyst.workflows.report import Footnotes, md_inline_to_rl, page_count
+from analyst.workflows.sources import EXCERPT_CHARS
 from analyst.workflows.tearsheet import Tearsheet, split_warning
 from tests.fin_corpus import FILLER, M, SessionFactory, seed, seed_peer, tenq_html
 
@@ -157,6 +158,9 @@ def test_tearsheet_agent_citations_resolve(ctx: Context, session_factory: Sessio
             answer = state[key]
             assert answer.citations and answer.unverified_numbers == []
             assert all(verify(c, s) for c in answer.citations)
+            # ADR 0012: a filing citation covers only the excerpt the agent was shown
+            spans = [c for c in answer.citations if isinstance(c, Citation)]
+            assert spans and all(len(resolve(c, s)) <= EXCERPT_CHARS for c in spans)
 
 
 def test_tearsheet_without_llm_says_skipped(ctx: Context) -> None:

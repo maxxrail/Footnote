@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from analyst.agent import tools as tools_mod
 from analyst.agent.ask import format_answer
 from analyst.agent.citations import ComputedCitation, FactCitation
 from analyst.agent.coverage import claim_problems
@@ -23,7 +24,7 @@ from analyst.llm.client import Usage, cost_usd
 from analyst.llm.fake import ScriptedLLM, last_tool_results, text, tool_call
 from analyst.metrics.prices import CsvPriceProvider
 from analyst.retrieval import index as index_mod
-from analyst.retrieval.citation import Citation, verify
+from analyst.retrieval.citation import Citation, resolve, resolve_span, verify
 from analyst.retrieval.embed import HashEmbedder
 from tests.fin_corpus import UNIVERSE_CSV, SessionFactory, seed
 
@@ -66,6 +67,7 @@ def test_tool_definitions_are_valid_json_schema_and_stable() -> None:
         "get_financials",
         "compute",
         "search_filings",
+        "read_section",
         "list_peers",
         "submit_answer",
     ]
@@ -258,6 +260,68 @@ def test_search_filings_returns_verifiable_citations(
     assert isinstance(cite, Citation)
     with session_factory() as s:
         assert verify(cite, s)
+
+
+def mdna_hit(box: ToolBox) -> dict[str, Any]:
+    out = call(box, "search_filings", query="operating margin accelerators", ticker="CHIP")
+    return next(r for r in out["results"] if r["section"].startswith("Item 7"))
+
+
+def test_a_search_citation_covers_only_the_excerpt_the_model_sees(
+    box: ToolBox, session_factory: SessionFactory
+) -> None:
+    """ADR 0012: the MD&A chunk is ~2,400 chars and the model sees 1,500. The citation used
+    to cover the whole chunk, so the judge read text the agent never had."""
+    hit = mdna_hit(box)
+    cite = box.refs[hit["ref"]]
+    assert isinstance(cite, Citation)
+    assert len(hit["excerpt"]) <= 1500 and not hit["excerpt"].endswith(" ")
+    with session_factory() as s:
+        assert verify(cite, s) and resolve(cite, s) == hit["excerpt"]
+
+
+def test_read_section_continues_the_excerpt_to_the_end_of_its_section(
+    box: ToolBox, session_factory: SessionFactory
+) -> None:
+    hit = mdna_hit(box)
+    first = box.refs[hit["ref"]]
+    out = call(box, "read_section", ref=hit["ref"])
+    nxt = out["results"][0]
+    cite = box.refs[nxt["ref"]]
+    assert isinstance(cite, Citation) and isinstance(first, Citation)
+    assert nxt["ref"] != hit["ref"] and nxt["section"] == hit["section"]
+    assert cite.char_start >= first.char_end and cite.accession == first.accession
+    assert "Item 8" not in nxt["excerpt"]  # stops at the section's end
+    assert nxt["section_continues"] is False
+    with session_factory() as s:
+        assert verify(cite, s) and resolve(cite, s) == nxt["excerpt"]
+        between = resolve_span(s, cite.accession, first.char_end, cite.char_start)
+    assert between.strip() == ""  # nothing skipped
+    assert "ends its section" in call(box, "read_section", ref=nxt["ref"])["note"]
+
+
+def test_read_section_reads_at_most_read_chars(
+    box: ToolBox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tools_mod, "READ_CHARS", 200)
+    out = call(box, "read_section", ref=mdna_hit(box)["ref"])["results"][0]
+    assert len(out["excerpt"]) <= 200 and out["section_continues"] is True
+
+
+def test_read_section_refuses_refs_that_are_not_filing_text(box: ToolBox) -> None:
+    fin = call(box, "get_financials", ticker="CHIP", metrics=["revenue"])
+    ref = fin["results"][0]["values"][-1]["ref"]
+    with pytest.raises(ToolError, match="not a filing excerpt"):
+        box.run("read_section", {"ref": ref})
+    with pytest.raises(ToolError, match="not a filing excerpt"):
+        box.run("read_section", {"ref": 999})
+
+
+def test_no_search_ablation_also_drops_read_section(box: ToolBox) -> None:
+    off = ToolBox(box.session_factory, box.prices, box.universe_path, search_enabled=False)
+    assert "read_section" not in [d["name"] for d in off.definitions()]
+    with pytest.raises(ToolError, match="unknown tool"):
+        off.run("read_section", {"ref": 1})
 
 
 def test_search_filings_with_no_hits_says_so(box: ToolBox) -> None:

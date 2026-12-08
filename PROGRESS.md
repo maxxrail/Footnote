@@ -8,7 +8,7 @@
 | 2 | Filing search with citations (hybrid retrieval) | done (v0.2.0); check 3 waived by Maxx: hybrid 14/15 vs vector 15/15 on gold, tied 20/20 on held-out |
 | 3 | The analyst agent (tools, deterministic math, cited answers) | done (v0.3.0) |
 | 4 | Banker deliverables (comps → Excel, tearsheet, earnings brief) | done (v0.4.0); check 3 recalculated in LibreOffice, not Excel |
-| 5 | Evals (golden set, numeric + citation graders, CI gate) | done (v0.5.0); human labels and judge fixes 2026-12-03 (ADR 0009, 0010); claim post-check 2026-12-08 (ADR 0011): 90.6% overall, qualitative 30.0% on the baseline run (38.3% mean over 4 runs) |
+| 5 | Evals (golden set, numeric + citation graders, CI gate) | done (v0.5.0); human labels and judge fixes 2026-12-03 (ADR 0009, 0010); claim post-check and `read_section` 2026-12-08 (ADR 0011, 0012): 92.0% overall, qualitative 43.3% on the baseline run (39.2% mean over 4 runs) |
 | 6 | Ship it (API, web UI, Docker, deploy, observability, demo) | done (v0.6.0); deployed on Render 2026-12-03 |
 
 ## Decisions
@@ -93,6 +93,7 @@
 - P5 (2026-12-03): Live spend about $9.30: rejudge 2 × ~$0.29, full runs $3.01 (reverted prompt) + $2.83, smoke recordings $0.26 + $0.25, ablations $0.49 + $0.75 + $1.03, re-asks $0.12.
 - P5 (2026-12-03): ADR 0010: the judge sees each citation's label (company, form, filing date, period of report, section) and a computed value's inputs. Human-label pass/fail agreement 55% → 70%, grounded within 1 point 90% → 100%. The baseline's stored answers re-judged with `--regrade --rejudge` (new; no agent calls): qualitative 30.0% → 36.7%, overall 90.6% → 91.5%. Ablations re-judged the same way, so every row uses one judge. Part-reviewer fixes: a failed judge call keeps that item's stored result instead of losing the run, a run saved without citation objects keeps its stored scores, and summaries now record `judge_model`.
 - P5 (2026-12-03): An agent prompt rule to cite the opening sentence was tried and reverted: over three runs each of the 30 qualitative items, flagged first sentences were 17 with it and 16 without; pass rates 46.7/30.0/26.7% vs 36.7/30.0/20.0% (means 34.4% vs 28.9%, within the noise; run directories listed in ADR 0010). The same agent on the same 30 questions ranges over ~17 points, so one run can't show a small qualitative gain.
+- P5 (2026-12-08): ADR 0012: a search or workflow citation now covers only the excerpt the model is shown (it used to cover the whole ~3,600-char chunk while the model saw 1,500), and a `read_section` tool reads on within the section as a new ref. Qualitative mean 38.3% → 39.2% over four runs each (no measurable change under the stricter grading); `read_section` used in 8-9 of 30 qualitative answers. New baseline 92.0% overall. Live spend $7.27 (three qualitative runs $4.07, full $2.95, smoke re-recording $0.25). Mutations: Part 3 66/66 (5 new), Part 4 26/26 (1 new). Part-reviewer fixes: `read_section` reads a window instead of the whole filing text, a search hit without chunk text is dropped rather than cited whole, a section split across `filing_sections` rows ends at its first row (documented), `cut_at_word` edge cases tested. `uv sync --extra dev` alone uninstalls the `ml` extra; sync with `--extra ml` before live evals.
 - P5 (2026-12-08): ADR 0011: the post-check also sends back a factual sentence no citation covers and a sentence about the search ("the excerpt I retrieved cuts off"), in the same single repair turn; coverage rules moved to `analyst/agent/coverage.py`, shared with the judge. A wording-only repair that breaks a number or changes `refused` keeps the first answer. Qualitative mean over runs 28.9% → 38.3%; answers with a flagged sentence 13-15/30 → 3-7. Live spend $6.89 (three qualitative runs $3.99, full baseline $2.90). Mutation checks: Part 3 61/61 (13 new for the sentence rules, the kept-first rule and the review fixes), Part 5 45/45 (1 new for run directories). Part-reviewer fixes: the wording-fix line no longer contradicts a number repair, a plain-text repair can't bypass kept-first, `uncited_claims` is shown in the CLI, reports and web UI and kept on `--regrade`, and search talk no longer matches a filing's own "cut off" or "we could not". The previous session had stopped mid mutation run and left the `refused` mutant in `loop._worse`; it was found by ruff (unused variables) and restored.
 - P5 (2026-12-08): eval run directories get `-2`, `-3`... when the name is taken: two runs that finished in the same second wrote to one directory and one run's per-question results were lost.
 - P5 (2026-12-03, ADR 0010 work): live spend about $8.60: qualitative runs 5 × ~$1.35 (the sixth comparison run is the re-judged baseline), re-judges $0.30 (labels) + $0.45 (baseline) + $0.47 (trial) + $0.39 (ablations), smoke recording $0.24.
@@ -750,7 +751,24 @@ Ablations re-judged the same way:
 Smoke re-recorded on a fresh `analyst_seed` ($0.24) and replayed offline: 95.0% overall,
 qualitative 66.7%, citation valid 93.3%, `gate passed`; equal to the floors, so unchanged.
 
-**New live baseline with the ADR 0011 post-check (now the committed baseline, 2026-12-08):**
+**New live baseline with `read_section` and narrowed citations (ADR 0012, now the committed baseline, 2026-12-08):**
+`uv run python -m analyst.evals.run --dataset all --budget 5` (run `20261208-181929-all-none`, $2.95):
+```
+| **Overall accuracy** | **92.0%** |
+| Numeric accuracy (headline within 0.5% or rounding, and cited) | 99.4% |
+| Qualitative pass (judge correct and grounded >= 4, and citations valid) | 43.3% |
+| Qualitative judge means (correct / complete / grounded, 1-5) | 4.73 / 4.77 / 4.27 |
+| Expected section cited (qualitative) | 96.7% |
+| Refusal accuracy (should-refuse items; any figures stated are cited) | 100.0% |
+| Refusal precision / recall | 100.0% / 100.0% |
+| Citation valid (answers whose citations resolve and support them) | 91.4% |
+| Citations that resolve | 100.0% |
+| Latency p50 / p95 | 3.64 s / 13.12 s |
+| Cost per query / total | $0.0132 / $2.9476 |
+```
+Plus three qualitative-only runs: 46.7%, 30.0%, 36.7% ($4.07). The numeric miss (Intuit growth) is an uncited "13.9%" the agent repeated in a plain-text reply to the repair; see ADR 0012. Smoke re-recorded on a scratch `analyst_ci` seed database ($0.25) and replayed: 95.0% overall, `gate passed`, floors unchanged.
+
+**Earlier live baseline with the ADR 0011 post-check (2026-12-08):**
 `uv run python -m analyst.evals.run --dataset all --budget 4` (run `20261208-170623-all-none`, $2.90):
 ```
 | **Overall accuracy** | **90.6%** |

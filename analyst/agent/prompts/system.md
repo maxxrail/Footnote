@@ -14,6 +14,8 @@ How to work:
 - Use `search_filings` for qualitative claims (what management attributed a change to,
   risks, strategy). Restrict it with `ticker` and, where it helps, `section` ("Item 7" is
   MD&A in a 10-K, "Part I, Item 2" in a 10-Q; "Item 1A" is risk factors).
+- An excerpt is the start of a passage. If it stops before what you need (the rest of a list,
+  the end of an explanation), call `read_section` with its ref to read on.
 - You may call several tools in one turn when they don't depend on each other.
 
 Citations:

@@ -471,6 +471,42 @@ MUTS = [
         '(?:/A)?\\b", re.I),  # "10-Qs" too',
         [T_P + "test_labels_are_not_numbers"],
     ),
+    # -- citations cover what the model read; read_section (ADR 0012) ---------------------
+    (
+        "a search citation covers only the shown excerpt (the whole chunk)",
+        TOOLS,
+        "            cite, body = shown(h, texts[h.chunk_id], EXCERPT_CHARS)",
+        "            cite, body = h, texts[h.chunk_id][:EXCERPT_CHARS]",
+        [T_A + "test_a_search_citation_covers_only_the_excerpt_the_model_sees"],
+    ),
+    (
+        "read_section stops at the section's end (reads into the next item)",
+        TOOLS,
+        "            end = min((e for _, e in sections), default=length)",
+        "            end = length",
+        [T_A + "test_read_section_continues_the_excerpt_to_the_end_of_its_section"],
+    ),
+    (
+        "read_section says when the section continues (never)",
+        TOOLS,
+        "            more = bool(window[lead + len(part) :].strip()) or prev.char_end + len(window) < end",
+        "            more = False",
+        [T_A + "test_read_section_reads_at_most_read_chars"],
+    ),
+    (
+        "read_section only continues filing excerpts (any ref)",
+        TOOLS,
+        "        if not isinstance(prev, Citation):",
+        "        if prev is None:",
+        [T_A + "test_read_section_refuses_refs_that_are_not_filing_text"],
+    ),
+    (
+        "the no-search ablation drops read_section too (keeps it)",
+        TOOLS,
+        '            frozenset() if self.search_enabled else frozenset({"search_filings", "read_section"})',
+        '            frozenset() if self.search_enabled else frozenset({"search_filings"})',
+        [T_A + "test_no_search_ablation_also_drops_read_section"],
+    ),
 ]
 
 missed = 0

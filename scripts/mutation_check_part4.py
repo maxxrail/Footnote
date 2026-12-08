@@ -203,6 +203,13 @@ MUTS = [
         r'SENTENCE = re.compile(rf"(?<=[.!?;]){_ABBREV}\s+|\n+")',
         ["tests/test_postcheck.py::test_markers_after_the_full_stop_belong_to_that_sentence"],
     ),
+    (
+        "a workflow excerpt's citation covers only the shown text (the whole chunk)",
+        "analyst/workflows/sources.py",
+        "    c, text = shown(c, resolve_span(s, c.accession, c.char_start, c.char_end), chars)",
+        "    text = resolve_span(s, c.accession, c.char_start, c.char_end)[:chars]",
+        [T_D + "test_tearsheet_agent_citations_resolve"],
+    ),
 ]
 
 missed = 0

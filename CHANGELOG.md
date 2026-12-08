@@ -6,6 +6,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Changed
+- A filing citation from search or a workflow covers only the excerpt the model was shown, not
+  the whole chunk it came from, so the judge and the reader see what the agent read (ADR 0012).
+- New live baseline: 92.0% overall, qualitative 43.3% (39.2% mean over four runs).
 - The agent's post-check also sends back a factual sentence no citation covers, and a sentence
   about its search rather than the filings ("the excerpt I retrieved cuts off"), in the same
   single repair turn (ADR 0011). Leftovers are listed in `Answer.uncited_claims`. A wording-only
@@ -25,6 +28,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   was re-recorded and its floors raised (95.0% overall).
 
 ### Added
+- `read_section` agent tool: reads on after a filing excerpt, within the same section, as a new
+  citable ref (ADR 0012).
 - `python -m analyst.evals.run --regrade RUN --rejudge`: score a saved run's answers with the live
   judge, no agent calls.
 - `python -m analyst.evals.human_labels rejudge`: re-score the labeled answers with the current

@@ -380,8 +380,9 @@ class CheckResult:
             quoted = " | ".join(_short(x) for x in self.search_talk[:6])
             lines.append(
                 f"These sentences describe your search, not the filings: {quoted}. Remove "
-                "them. If the question asks for something the filings you have don't state, "
-                "say once, plainly, that it is not in the filings."
+                "them. If an excerpt stopped before what you need, call read_section with its "
+                "ref to read on. If the filings don't state it, say once, plainly, that it is "
+                "not in the filings."
             )
         if self.ok and (self.uncovered_claims or self.search_talk):
             # only when the numbers passed: otherwise the numbers above must change, and a

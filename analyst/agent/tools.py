@@ -29,23 +29,31 @@ from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from analyst.agent.citations import AnyCitation, ComputedCitation, FactCitation, OperandRef
-from analyst.db.models import Chunk, Company, Fact, Filing
+from analyst.db.models import Chunk, Company, Fact, Filing, FilingSection, FilingText
 from analyst.edgar.concepts import CONCEPTS, SeriesPoint, get_series
 from analyst.metrics import finance as fin
 from analyst.metrics.computed import Computed, Operand
 from analyst.metrics.prices import PriceProvider
 from analyst.metrics.quarters import DerivedPoint, quarterly_series
 from analyst.metrics.stats import peer_stat
-from analyst.retrieval.citation import Citation
+from analyst.retrieval.citation import (
+    Citation,
+    cut_at_word,
+    make_snippet,
+    resolve_span,
+    shown,
+    text_hash,
+)
 from analyst.retrieval.embed import Embedder
 from analyst.retrieval.search import Mode, search
 
 SessionFactory = Callable[[], AbstractContextManager[Session]]
 EXCERPT_CHARS = 1500
+READ_CHARS = 3000  # read_section: how much more of a section one call returns
 # Balance-sheet inputs older than the latest balance sheet: noted after 100 days (many filers
 # tag share counts only in the 10-K), refused after 400 (Citigroup's last tag is FY2010).
 NOTE_BALANCE_AGE_DAYS = 100
@@ -168,6 +176,10 @@ class SearchFilingsInput(_Input):
     since: dt.date | None = Field(None, description="Only filings filed on or after this date")
 
 
+class ReadSectionInput(_Input):
+    ref: int = Field(description="A filing excerpt's ref, from search_filings or read_section")
+
+
 class ListPeersInput(_Input):
     ticker: str
 
@@ -199,6 +211,12 @@ TOOL_DOCS: dict[str, tuple[str, type[_Input]]] = {
         "Hybrid search over 10-K/10-Q text. Returns excerpts with a `ref` each, for "
         "qualitative claims (what management attributed a change to, risks, strategy).",
         SearchFilingsInput,
+    ),
+    "read_section": (
+        "Read on in a filing: the text that follows a filing excerpt's `ref`, in the same "
+        "section, as a new `ref`. Use it when an excerpt stops before what you need (the rest "
+        "of a list, the end of an explanation) instead of saying the excerpt is cut off.",
+        ReadSectionInput,
     ),
     "list_peers": (
         "The peer group of a ticker from the covered universe.",
@@ -258,7 +276,7 @@ class ToolBox:
 
     def definitions(self) -> list[dict[str, Any]]:
         return tool_definitions(
-            frozenset() if self.search_enabled else frozenset({"search_filings"})
+            frozenset() if self.search_enabled else frozenset({"search_filings", "read_section"})
         )
 
     # registry -------------------------------------------------------------------------
@@ -280,9 +298,11 @@ class ToolBox:
             "get_financials": self.get_financials,
             "compute": self.compute,
             "search_filings": self.search_filings,
+            "read_section": self.read_section,
             "list_peers": self.list_peers,
         }
-        if name not in handlers or (name == "search_filings" and not self.search_enabled):
+        text_tools = {"search_filings", "read_section"}
+        if name not in handlers or (name in text_tools and not self.search_enabled):
             raise ToolError(f"unknown tool {name!r}")
         try:
             args = TOOL_DOCS[name][1].model_validate(raw_input)
@@ -502,22 +522,83 @@ class ToolBox:
             }
         results = []
         for h in hits:
-            body = texts.get(h.chunk_id or -1, h.snippet)
+            if h.chunk_id not in texts:  # every hit is a chunk; never cite text not shown
+                continue
+            # the citation covers only what the model is shown (ADR 0012)
+            cite, body = shown(h, texts[h.chunk_id], EXCERPT_CHARS)
             results.append(
                 {
-                    "ref": self._register(h),
+                    "ref": self._register(cite),
                     "company": h.company,
                     "ticker": h.ticker,
                     "form": h.form,
                     "filed_at": h.filed_at.isoformat(),
                     "section": f"{h.section} {h.section_title}",
-                    "excerpt": body[:EXCERPT_CHARS],
+                    "excerpt": body,
                 }
             )
         out: dict[str, Any] = {"query": args.query, "results": results}
         if not results:
             out["note"] = "No matching filing text. Do not make the claim without a source."
         return out
+
+    def read_section(self, args: ReadSectionInput) -> dict[str, Any]:
+        prev = self.refs.get(args.ref)
+        if not isinstance(prev, Citation):
+            raise ToolError(
+                f"ref {args.ref} is not a filing excerpt; read_section continues a ref from "
+                "search_filings or read_section"
+            )
+        with self.session_factory() as s:
+            sections = s.execute(
+                select(FilingSection.char_start, FilingSection.char_end).where(
+                    FilingSection.accession == prev.accession,
+                    FilingSection.char_start <= prev.char_start,
+                    FilingSection.char_end > prev.char_start,
+                )
+            ).all()
+            length = s.scalar(
+                select(func.length(FilingText.text)).where(FilingText.accession == prev.accession)
+            )
+            if length is None:
+                raise ToolError(f"no stored text for filing {prev.accession}")
+            # one contiguous section row: a section split across rows ends at its first part
+            end = min((e for _, e in sections), default=length)
+            # read only a window, not the whole filing; leading whitespace is skipped
+            window = resolve_span(
+                s, prev.accession, prev.char_end, min(end, prev.char_end + READ_CHARS + 500)
+            )
+            lead = len(window) - len(window.lstrip())
+            start = prev.char_end + lead
+            if not window.strip():
+                return {"ref_read": args.ref, "note": "That excerpt ends its section."}
+            part = cut_at_word(window[lead:], READ_CHARS).rstrip()
+            more = bool(window[lead + len(part) :].strip()) or prev.char_end + len(window) < end
+        cite = prev.model_copy(
+            update={
+                "char_start": start,
+                "char_end": start + len(part),
+                "snippet": make_snippet(part),
+                "text_sha256": text_hash(part),
+                "chunk_id": None,
+                "score": None,
+            }
+        )
+        return {
+            "ref_read": args.ref,
+            "results": [
+                {
+                    "ref": self._register(cite),
+                    "company": prev.company,
+                    "ticker": prev.ticker,
+                    "form": prev.form,
+                    "filed_at": prev.filed_at.isoformat(),
+                    "section": f"{prev.section} {prev.section_title}",
+                    "excerpt": part,
+                    "section_continues": more,
+                }
+            ],
+        }
 
     def list_peers(self, args: ListPeersInput) -> dict[str, Any]:
         t = args.ticker.strip().upper()
