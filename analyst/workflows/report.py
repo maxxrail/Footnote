@@ -53,6 +53,8 @@ def agent_section(answer: Answer | None, notes: Footnotes, skipped: str) -> str:
         flags.append(f"citation problems {answer.uncited_numbers + answer.miscited_numbers}")
     if flags:
         text += f"\n\n_Number check: {'; '.join(flags)}._"
+    if answer.uncited_claims:
+        text += f"\n\n_Sentences without a citation: {answer.uncited_claims}._"
     return text
 
 

@@ -17,10 +17,12 @@ PRICES = "analyst/metrics/prices.py"
 POST = "analyst/agent/postcheck.py"
 LOOP = "analyst/agent/loop.py"
 TOOLS = "analyst/agent/tools.py"
+COV = "analyst/agent/coverage.py"
 LLM = "analyst/llm/client.py"
 T_M = "tests/test_metrics_finance.py::"
 T_P = "tests/test_postcheck.py::"
 T_A = "tests/test_agent.py::"
+T_C = "tests/test_coverage.py::"
 
 MUTS = [
     # -- metrics --------------------------------------------------------------------------
@@ -216,8 +218,8 @@ MUTS = [
     (
         "list numbering is not a number (checked)",
         POST,
-        'body = re.sub(r"(?m)^[ \\t]*\\d+[.)][ \\t]", lambda m: " " * len(m.group(0)), text)',
-        "body = text",
+        "    body = blank_list_numbers(text)",
+        "    body = text",
         [T_P + "test_numbered_lists_check_only_the_amounts"],
     ),
     (
@@ -231,8 +233,8 @@ MUTS = [
     (
         "exactly one repair turn (repair forever)",
         LOOP,
-        "if res.ok or repair_used:",
-        "if res.ok:",
+        "if not res.needs_repair or repair_used:",
+        "if not res.needs_repair:",
         [T_A + "test_number_still_invented_after_repair_is_flagged"],
     ),
     (
@@ -376,6 +378,98 @@ MUTS = [
         "MILLION = Decimal(1_000_000)",
         "MILLION = Decimal(1_000)",
         [T_A + "test_cost_accounting"],
+    ),
+    # -- sentence rules in the repair turn (ADR 0011) ---------------------------------------
+    (
+        "uncovered claims get the repair turn (only numbers do)",
+        POST,
+        "        return not self.ok or bool(self.uncovered_claims or self.search_talk)",
+        "        return not self.ok",
+        [T_A + "test_uncovered_claim_and_search_talk_get_the_repair_turn"],
+    ),
+    (
+        "the loop runs the sentence rules (never)",
+        LOOP,
+        "            claims = coverage.claim_problems(sub.text)",
+        "            claims = coverage.ClaimProblems()",
+        [T_A + "test_uncovered_claim_and_search_talk_get_the_repair_turn"],
+    ),
+    (
+        "a worse wording repair keeps the first answer (takes the repair)",
+        LOOP,
+        "    return res0.ok and (not res1.ok or sub1.refused != sub0.refused)",
+        "    return False",
+        [T_A + "test_a_wording_repair_that_breaks_a_number_or_refuses_keeps_the_first_answer"],
+    ),
+    (
+        "a flipped refusal counts as worse (only number problems)",
+        LOOP,
+        "    return res0.ok and (not res1.ok or sub1.refused != sub0.refused)",
+        "    return res0.ok and not res1.ok",
+        [T_A + "test_a_wording_repair_that_breaks_a_number_or_refuses_keeps_the_first_answer"],
+    ),
+    (
+        "only a wording repair is held to `refused` (any repair)",
+        LOOP,
+        "    return res0.ok and (not res1.ok or sub1.refused != sub0.refused)",
+        "    return res0.ok and not res1.ok or sub1.refused != sub0.refused",
+        [T_A + "test_a_number_repair_that_ends_in_a_refusal_is_accepted"],
+    ),
+    (
+        "a plain-text repair is held to the kept-first rule (it replaces a good answer)",
+        LOOP,
+        "                if first is not None and _worse(first, (sub, res)):  # plain text is a repair too",
+        "                if False:",
+        [T_A + "test_a_plain_text_reply_to_a_wording_repair_cannot_replace_a_good_answer"],
+    ),
+    (
+        "the wording-fix line only when the numbers passed (always)",
+        POST,
+        "        if self.ok and (self.uncovered_claims or self.search_talk):",
+        "        if self.uncovered_claims or self.search_talk:",
+        [T_A + "test_the_wording_fix_line_only_comes_when_the_numbers_passed"],
+    ),
+    (
+        "cut off / truncated only beside the search's nouns (anywhere)",
+        COV,
+        r'    r"|^(?=.*\b(?:excerpts?|passages?|chunks?|retrieved|text\s+I)\b)"',
+        '    r"|^(?=)"',
+        [T_C + "test_plain_statements_about_the_filings_are_not_search_talk"],
+    ),
+    (
+        "refusals are not sent back for sentences (they are)",
+        LOOP,
+        "        if not sub.refused:",
+        "        if True:",
+        [T_A + "test_refusals_and_plain_absence_statements_are_not_sent_back"],
+    ),
+    (
+        "search talk is flagged even with a marker (only uncited)",
+        COV,
+        '        if SEARCH_TALK.search(_ABSENCE.sub("", sent)):',
+        '        if not refs and SEARCH_TALK.search(_ABSENCE.sub("", sent)):',
+        [T_C + "test_search_talk_is_flagged_even_with_a_marker"],
+    ),
+    (
+        "a plain 'not in the filings' is allowed (flagged)",
+        COV,
+        "            and not _ABSENCE.search(sent)",
+        "            and True",
+        [T_C + "test_plain_statements_about_the_filings_are_not_search_talk"],
+    ),
+    (
+        "short connectors are not claims (any length)",
+        COV,
+        "MIN_CLAIM_WORDS = 4",
+        "MIN_CLAIM_WORDS = 1",
+        [T_C + "test_uncovered_claims_use_the_judges_coverage_rules"],
+    ),
+    (
+        "plural form names are labels (10-Qs leaves a 10)",
+        POST,
+        '(?:/A)?s?\\b", re.I),  # "10-Qs" too',
+        '(?:/A)?\\b", re.I),  # "10-Qs" too',
+        [T_P + "test_labels_are_not_numbers"],
     ),
 ]
 

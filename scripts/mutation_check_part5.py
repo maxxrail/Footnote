@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 GR = "analyst/evals/graders.py"
+COV = "analyst/agent/coverage.py"
 RUN = "analyst/evals/run.py"
 REPLAY = "analyst/evals/replay.py"
 SEED = "analyst/evals/seed.py"
@@ -133,7 +134,7 @@ MUTS = [
     ),
     (
         "list numbering is not checked as a number (not blanked)",
-        GR,
+        COV,
         "    blanked = blank_list_numbers(text)",
         "    blanked = text",
         [T_G + "test_list_numbers_are_not_checked_as_numbers"],
@@ -219,35 +220,35 @@ MUTS = [
     # -- judge coverage (human-label follow-up) --------------------------------------------
     (
         "an unmarked sentence takes its line's marker (not)",
-        GR,
+        COV,
         "        if after or before:",
         "        if False:",
         [T_G + "test_covering_refs_inherit_within_a_line_and_from_a_lead_in"],
     ),
     (
         "a list item takes its lead-in's marker (not)",
-        GR,
+        COV,
         "            if last and _LEAD_IN.search(sents[last[0]][0]):",
         "            if False:",
         [T_G + "test_covering_refs_inherit_within_a_line_and_from_a_lead_in"],
     ),
     (
         "a lead-in must end with a colon (any line above)",
-        GR,
+        COV,
         "            if last and _LEAD_IN.search(sents[last[0]][0]):",
         "            if last:",
         [T_G + "test_covering_refs_do_not_reach_past_their_own_list"],
     ),
     (
         "a blank line ends a list: no inheriting from an earlier one (crosses)",
-        GR,
+        COV,
         "        if crossed_blank or k[0] != kind:",
         "        if False:",
         [T_G + "test_covering_refs_do_not_reach_past_their_own_list"],
     ),
     (
         "a bold sentence is a claim, not a heading (heading)",
-        GR,
+        COV,
         r"|\*\*[^*]*[^*.!?]\*\*|",
         r"|\*\*[^*]*\*\*|",
         [T_G + "test_covering_refs_do_not_reach_past_their_own_list"],
@@ -261,7 +262,7 @@ MUTS = [
     ),
     (
         "table header rows make no claim (they do)",
-        GR,
+        COV,
         "        if _TABLE_RULE.match(lines[ln]) or (",
         "        if False and (",
         [T_G + "test_covering_refs_tables_headings_and_list_introducers"],
@@ -336,6 +337,13 @@ MUTS = [
         "0 <= a < b <= len(text)",
         "0 <= a < b",
         [T_G + "test_rejudge_passages_read_filing_spans_like_the_live_judge"],
+    ),
+    (
+        "runs started together get their own directories (they share one)",
+        RUN,
+        "            run_dir.mkdir()",
+        "            run_dir.mkdir(exist_ok=True)",
+        [T_R + "test_runs_finishing_in_the_same_second_get_their_own_directories"],
     ),
 ]
 

@@ -98,6 +98,9 @@ def test_labels_are_not_numbers() -> None:
     )
     assert nums(text) == []
     assert nums("1. Revenue\n2. Margin") == []  # list numbering
+    # plural form names: "Earlier 10-Qs" used to leave a "10" that failed the check
+    assert nums("Earlier 2026 10-Qs and the 10-Ks said so.") == []
+    assert nums("It has 10 segments and $10 billion of debt.") != []
 
 
 @pytest.mark.parametrize(

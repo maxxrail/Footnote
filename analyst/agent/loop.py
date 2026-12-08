@@ -11,6 +11,11 @@
   for its `submit_answer` call listing the problems). After that the answer is returned with
   the problems in `unverified_numbers` / `miscited_numbers` / `uncited_numbers`, and low
   confidence, never silently passed.
+- The same repair turn also covers sentences (ADR 0011, `analyst.agent.coverage`): a factual
+  sentence that no citation covers, and a sentence about the search rather than the filings
+  ("the excerpt I retrieved cuts off"). What is left after the repair is in `uncited_claims`;
+  on its own it doesn't lower confidence. When only sentences were flagged, a repaired
+  answer that fails the number check or flips `refused` is dropped for the first one.
 - Every model call and tool call is timed and recorded in `Answer.trace`, with tokens and
   dollar cost summed in `trace.usage`.
 - `on_event` (optional) is called with each `LLMCall` and each tool `Step` as soon as it
@@ -32,7 +37,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
-from analyst.agent import postcheck
+from analyst.agent import coverage, postcheck
 from analyst.agent.citations import AnyCitation
 from analyst.agent.tools import Excerpt, SubmitAnswerInput, ToolBox, ToolError
 from analyst.llm.client import LLMClient, Usage
@@ -75,6 +80,9 @@ class Trace(BaseModel):
     usage: TraceUsage = Field(default_factory=TraceUsage)
     ms: int = 0
     repaired: bool = False
+    # the repaired answer was worse (a wording repair broke a number or flipped `refused`),
+    # so the first answer was kept (ADR 0011)
+    kept_first: bool = False
     stop: Literal["answered", "max_steps", "model_refusal"] = "answered"
 
 
@@ -87,7 +95,20 @@ class Answer(BaseModel):
     unverified_numbers: list[str] = Field(default_factory=list)
     uncited_numbers: list[str] = Field(default_factory=list)
     miscited_numbers: list[str] = Field(default_factory=list)
+    # sentences still uncited or about the search after the repair turn (ADR 0011)
+    uncited_claims: list[str] = Field(default_factory=list)
     trace: Trace
+
+
+def _worse(
+    before: tuple[SubmitAnswerInput, postcheck.CheckResult],
+    after: tuple[SubmitAnswerInput, postcheck.CheckResult],
+) -> bool:
+    """A repair asked only for sentence fixes (the numbers were fine) is a wording fix. If
+    the repaired answer fails the number check or flips `refused`, it is worse than the
+    first: in a full run one such repair turned a correct PNC answer into a refusal."""
+    (sub0, res0), (sub1, res1) = before, after
+    return res0.ok and (not res1.ok or sub1.refused != sub0.refused)
 
 
 def _summary(output: str) -> str:
@@ -141,6 +162,7 @@ def run(
     messages: list[dict[str, Any]] = [{"role": "user", "content": prompt}]
     repair_used = False
     final: tuple[SubmitAnswerInput, postcheck.CheckResult] | None = None
+    first: tuple[SubmitAnswerInput, postcheck.CheckResult] | None = None  # sent back for repair
 
     def finish(sub: SubmitAnswerInput, res: postcheck.CheckResult) -> Answer:
         text, cites = renumber(sub.text, toolbox.refs)
@@ -164,13 +186,18 @@ def run(
             + [f"[^{r}]" for r in res.unknown_refs]
             + (["(answer cites nothing)"] if res.no_citations else []),
             miscited_numbers=res.miscited_numbers,
+            uncited_claims=res.uncovered_claims + res.search_talk,
             trace=trace,
         )
 
     def review(sub: SubmitAnswerInput) -> postcheck.CheckResult:
         if not check_numbers:  # eval ablation: accept the first answer as given
             return postcheck.CheckResult()
-        return postcheck.check(sub.text, outputs, question, toolbox.refs, sub.refused)
+        res = postcheck.check(sub.text, outputs, question, toolbox.refs, sub.refused)
+        if not sub.refused:
+            claims = coverage.claim_problems(sub.text)
+            res.uncovered_claims, res.search_talk = claims.uncovered, claims.search_talk
+        return res
 
     step = 0
     while step < max_steps:  # the repair turn counts toward the limit
@@ -205,6 +232,9 @@ def run(
             sub = SubmitAnswerInput(text=text or "(no answer)", confidence="low", refused=False)
             res = review(sub)
             if repair_used:
+                if first is not None and _worse(first, (sub, res)):  # plain text is a repair too
+                    trace.kept_first = True
+                    return finish(*first)
                 return finish(sub, res)
             repair_used = True
             trace.repaired = True
@@ -230,7 +260,8 @@ def run(
                 else:
                     res = review(sub)
                     submitted = (b.id, sub, res)
-                    out, err = ("accepted" if res.ok else res.problems()), not res.ok
+                    bad = res.needs_repair
+                    out, err = (res.problems() if bad else "accepted"), bad
             else:
                 try:
                     out, err = toolbox.run(b.name, dict(b.input)), False
@@ -254,11 +285,14 @@ def run(
 
         if submitted is not None:
             _, sub, res = submitted
-            if res.ok or repair_used:
+            if first is not None and _worse(first, (sub, res)):
+                trace.kept_first = True
+                return finish(*first)
+            if not res.needs_repair or repair_used:
                 return finish(sub, res)
             repair_used = True
             trace.repaired = True
-            final = (sub, res)
+            final = first = (sub, res)
         messages.append({"role": "user", "content": results})
 
     trace.stop = "max_steps"

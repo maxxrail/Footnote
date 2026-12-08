@@ -50,7 +50,7 @@ _LABELS = [
     re.compile(r"\b(?:FY|CY)\s?'?\d{2,4}\b", re.I),  # FY2025, FY25
     re.compile(r"\bQ[1-4]\b"),
     re.compile(r"\b[1-4]Q\s?\d{2,4}\b"),
-    re.compile(r"\b(?:10-K|10-Q|8-K|20-F|DEF 14A)(?:/A)?\b", re.I),
+    re.compile(r"\b(?:10-K|10-Q|8-K|20-F|DEF 14A)(?:/A)?s?\b", re.I),  # "10-Qs" too
     re.compile(r"\b(?:Item|Note|Tier|Level|Section|Rule|Phase|Stage)\s+\d+[A-C]?\b", re.I),
     re.compile(r"\bPart\s+[IV]+\b", re.I),
     re.compile(r"^[ \t]*\d+[.)][ \t]", re.M),  # numbered list items
@@ -319,6 +319,10 @@ class CheckResult:
     flagged_sentences: list[str] = field(default_factory=list)
     unknown_refs: list[int] = field(default_factory=list)
     no_citations: bool = False
+    # sentences, not numbers (ADR 0011, filled by the loop from `coverage.claim_problems`):
+    # they get the repair turn too, but don't lower confidence on their own
+    uncovered_claims: list[str] = field(default_factory=list)
+    search_talk: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -329,6 +333,10 @@ class CheckResult:
             or self.unknown_refs
             or self.no_citations
         )
+
+    @property
+    def needs_repair(self) -> bool:
+        return not self.ok or bool(self.uncovered_claims or self.search_talk)
 
     def problems(self) -> str:
         lines = []
@@ -361,6 +369,27 @@ class CheckResult:
         if self.flagged_sentences:
             quoted = " | ".join(_short(x) for x in self.flagged_sentences[:6])
             lines.append(f"The sentences with problems: {quoted}")
+        if self.uncovered_claims:
+            quoted = " | ".join(_short(x) for x in self.uncovered_claims[:6])
+            lines.append(
+                f"These sentences make a claim that no [^ref] covers: {quoted}. Put on each "
+                "the marker of the source it states or summarizes (or end its paragraph or "
+                "bullet with one), or remove it."
+            )
+        if self.search_talk:
+            quoted = " | ".join(_short(x) for x in self.search_talk[:6])
+            lines.append(
+                f"These sentences describe your search, not the filings: {quoted}. Remove "
+                "them. If the question asks for something the filings you have don't state, "
+                "say once, plainly, that it is not in the filings."
+            )
+        if self.ok and (self.uncovered_claims or self.search_talk):
+            # only when the numbers passed: otherwise the numbers above must change, and a
+            # number repair may conclude the figure isn't in the filings (ADR 0011)
+            lines.append(
+                "This is a wording fix: keep `refused` as it was, and every number and its "
+                "marker as they are."
+            )
         return " ".join(lines)
 
 
